@@ -1,0 +1,99 @@
+package relay
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// SessionRecord is the relay-side session lifecycle state (gen-methods B).
+type SessionRecord struct {
+	SessionID     string
+	WorkspaceID   string
+	Title         string
+	Model         string
+	ApprovalMode  string
+	LastSeq       uint64
+	TranscriptRef string
+	State         string
+}
+
+// SessionStore holds session records keyed by session_id, grouped by workspace (gen-methods B).
+type SessionStore struct {
+	mu          sync.Mutex
+	m           map[string]*SessionRecord
+	byWorkspace map[string][]string
+	nextSeq     uint64
+}
+
+func NewSessionStore() *SessionStore {
+	return &SessionStore{m: make(map[string]*SessionRecord), byWorkspace: make(map[string][]string)}
+}
+
+// New creates a session in workspaceID (gen-methods B: _gen/sessions/new).
+func (s *SessionStore) New(workspaceID, title string) *SessionRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextSeq++
+	rec := &SessionRecord{
+		SessionID:     fmt.Sprintf("s-%d", s.nextSeq),
+		WorkspaceID:   workspaceID,
+		Title:         title,
+		Model:         "default",
+		ApprovalMode:  "default",
+		LastSeq:       s.nextSeq,
+		TranscriptRef: fmt.Sprintf("transcripts/%s.jsonl", workspaceID),
+		State:         "open",
+	}
+	s.m[rec.SessionID] = rec
+	s.byWorkspace[workspaceID] = append(s.byWorkspace[workspaceID], rec.SessionID)
+	return rec
+}
+
+// Open returns a copy of the record (gen-methods B: _gen/sessions/open).
+func (s *SessionStore) Open(sessionID string) (*SessionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.m[sessionID]
+	if !ok {
+		return nil, fmt.Errorf("relay: unknown session_id %q", sessionID)
+	}
+	out := *rec
+	return &out, nil
+}
+
+// Resume reports the last retained seq and whether a snapshot is required when from is beyond the retained window (gen-methods B: _gen/sessions/resume).
+func (s *SessionStore) Resume(sessionID string, from uint64) (lastSeq uint64, snapshotRequired bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.m[sessionID]
+	if !ok {
+		return 0, false, fmt.Errorf("relay: unknown session_id %q", sessionID)
+	}
+	return rec.LastSeq, from < rec.LastSeq, nil
+}
+
+// List returns sessions matching the query substring on Title, grouped by workspace (gen-methods B: _gen/sessions/list).
+func (s *SessionStore) List(workspaceID, query string) []*SessionRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	if workspaceID != "" {
+		ids = s.byWorkspace[workspaceID]
+	} else {
+		for _, list := range s.byWorkspace {
+			ids = append(ids, list...)
+		}
+	}
+	sort.Strings(ids)
+	out := make([]*SessionRecord, 0, len(ids))
+	for _, id := range ids {
+		rec := s.m[id]
+		if query != "" && !strings.Contains(rec.Title, query) {
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out
+}

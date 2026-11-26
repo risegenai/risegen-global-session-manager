@@ -61,6 +61,17 @@ func (r *Registry) AddSession(instanceID string, s Session) error {
 	return nil
 }
 
+// TreeResponse is the _gen/tree endpoint payload (gen-methods F):
+// machine→instance→workspace→session rollup for one account.
+type TreeResponse struct {
+	Machines []MachineNode `json:"machines"`
+}
+
+// TreeEndpoint returns the account tree in endpoint shape (FR-013, FR-008).
+func (r *Registry) TreeEndpoint(accountID string) TreeResponse {
+	return TreeResponse{Machines: r.Tree(accountID)}
+}
+
 // Tree rolls up machine→instance→workspace→session for one account.
 // Account isolation (FR-008): only instances whose AccountID matches appear.
 func (r *Registry) Tree(accountID string) []MachineNode {
