@@ -13,9 +13,9 @@ surfaces:
     gate_cmd: "pytest -q"
     blast: normal
   - id: typescript
-    prod_globs: ["**/*.{ts,tsx,js,jsx}"]
-    test_globs: ["**/*.{test,spec}.{ts,tsx,js,jsx}"]
-    gate_cmd: "npm test"
+    prod_globs: ["client/src/**/*.{ts,tsx,js,jsx}"]
+    test_globs: ["client/src/**/*.{test,spec}.{ts,tsx,js,jsx}"]
+    gate_cmd: "cd client && npm test"
     blast: normal
   - id: docs-only
     prod_globs: ["docs/**", "memory-bank/**", "**/*.md"]
