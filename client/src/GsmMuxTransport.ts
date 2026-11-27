@@ -59,6 +59,7 @@ export class GsmMuxTransport {
   private messageHandlers: Array<(m: AcpMessage) => void> = [];
   private sideHandlers: Array<(f: SideFrame) => void> = [];
   private closeHandlers: Array<() => void> = [];
+  private openHandlers: Array<() => void> = [];
 
   constructor(private readonly opts: GsmMuxTransportOptions) {
     this.resume = opts.resume ?? new ResumeState();
@@ -70,6 +71,7 @@ export class GsmMuxTransport {
     this.ws.onopen = () => {
       this.connected = true;
       this.startPing();
+      for (const h of this.openHandlers) h();
     };
     this.ws.onmessage = (ev: MessageEvent) => {
       void this.handleMessage(ev.data);
@@ -90,16 +92,39 @@ export class GsmMuxTransport {
     this.ws.send(JSON.stringify(env));
   }
 
-  onMessage(handler: (m: AcpMessage) => void): void {
+  // Returns the remover: a consumer that re-subscribes (React effect re-run,
+  // reconnect) must be able to drop its previous handler, or every streamed
+  // block is appended once per live handler (SC-004 requires 0 duplicates).
+  onMessage(handler: (m: AcpMessage) => void): () => void {
     this.messageHandlers.push(handler);
+    return () => {
+      const i = this.messageHandlers.indexOf(handler);
+      if (i >= 0) this.messageHandlers.splice(i, 1);
+    };
   }
 
-  onSideFrame(handler: (f: SideFrame) => void): void {
+  onSideFrame(handler: (f: SideFrame) => void): () => void {
     this.sideHandlers.push(handler);
+    return () => {
+      const i = this.sideHandlers.indexOf(handler);
+      if (i >= 0) this.sideHandlers.splice(i, 1);
+    };
   }
 
-  onClosed(handler: () => void): void {
+  onClosed(handler: () => void): () => void {
     this.closeHandlers.push(handler);
+    return () => {
+      const i = this.closeHandlers.indexOf(handler);
+      if (i >= 0) this.closeHandlers.splice(i, 1);
+    };
+  }
+
+  onOpen(handler: () => void): () => void {
+    this.openHandlers.push(handler);
+    return () => {
+      const i = this.openHandlers.indexOf(handler);
+      if (i >= 0) this.openHandlers.splice(i, 1);
+    };
   }
 
   private async handleMessage(data: unknown): Promise<void> {
@@ -140,7 +165,7 @@ export class GsmMuxTransport {
       queue.push(m);
       wake?.();
     };
-    this.onMessage(handler);
+    const off = this.onMessage(handler);
     this.send(JSON.parse(this.resume.buildResume(from)) as AcpMessage);
     try {
       for (;;) {
@@ -150,8 +175,7 @@ export class GsmMuxTransport {
         });
       }
     } finally {
-      const i = this.messageHandlers.indexOf(handler);
-      if (i >= 0) this.messageHandlers.splice(i, 1);
+      off();
     }
   }
 

@@ -51,6 +51,56 @@ describe('TestGsmMuxTransport', () => {
   });
 });
 
+// Counters: a removed handler receives 0 further frames (control: 1 before
+// removal); re-subscribing WITHOUT the remover delivers 2 copies, WITH it 1;
+// onOpen fires exactly 1 time per socket open and 0 after removal.
+describe('TestSubscriptionLifecycle', () => {
+  const frame = (s: number) => JSON.stringify({ i: 'acct-1/inst-a', c: 0, s, f: { jsonrpc: '2.0', method: 'session/update', params: {} } });
+
+  it('a removed handler receives nothing further (counter: 0 after, 1 before)', () => {
+    const t = makeTransport();
+    const seen: AcpMessage[] = [];
+    const off = t.onMessage((m) => seen.push(m));
+    const sock = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    sock.deliver(frame(1));
+    expect(seen.length).toBe(1);
+    off();
+    sock.deliver(frame(2));
+    expect(seen.length).toBe(1);
+  });
+
+  it('re-subscribing without the remover duplicates, with it does not (counter: 2 vs 1)', () => {
+    const leaked = makeTransport();
+    const leakSeen: AcpMessage[] = [];
+    leaked.onMessage((m) => leakSeen.push(m));
+    leaked.onMessage((m) => leakSeen.push(m));
+    FakeWebSocket.instances[FakeWebSocket.instances.length - 1].deliver(frame(1));
+    expect(leakSeen.length).toBe(2);
+
+    const guarded = makeTransport();
+    const guardSeen: AcpMessage[] = [];
+    const off = guarded.onMessage((m) => guardSeen.push(m));
+    off();
+    guarded.onMessage((m) => guardSeen.push(m));
+    FakeWebSocket.instances[FakeWebSocket.instances.length - 1].deliver(frame(1));
+    expect(guardSeen.length).toBe(1);
+  });
+
+  it('onOpen fires once per open and never after removal (counter: 1, then 0)', async () => {
+    const t = new GsmMuxTransport({ instanceId: 'acct-1/inst-a', url: 'wss://gsm.test/x', WebSocket: FakeWebSocket as unknown as typeof WebSocket });
+    let opens = 0;
+    const off = t.onOpen(() => { opens += 1; });
+    t.connect();
+    await Promise.resolve();
+    expect(opens).toBe(1);
+    expect(t.connected).toBe(true);
+    off();
+    t.connect();
+    await Promise.resolve();
+    expect(opens).toBe(1);
+  });
+});
+
 describe('TestResume', () => {
   it('survives 20 interruptions with 0 dup / 0 gap; beyond window -> snapshot_required', () => {
     const rs = new ResumeState();

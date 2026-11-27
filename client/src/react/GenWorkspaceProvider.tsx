@@ -19,8 +19,8 @@ export interface GenWorkspaceContextValue {
   connected: boolean;
   lastSeq: number;
   send: (m: AcpMessage) => void;
-  onMessage: (h: (m: AcpMessage) => void) => void;
-  onSideFrame: (h: (f: SideFrame) => void) => void;
+  onMessage: (h: (m: AcpMessage) => void) => () => void;
+  onSideFrame: (h: (f: SideFrame) => void) => () => void;
 }
 
 const GenWorkspaceContext = createContext<GenWorkspaceContextValue | null>(null);
@@ -46,15 +46,20 @@ export function GenWorkspaceProvider({ instanceId, url, Workspace, children }: G
   const [lastSeq, setLastSeq] = useState(0);
 
   useEffect(() => {
-    const onClosed = () => {
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const offOpen = transport.onOpen(() => setConnected(true));
+    const offClosed = transport.onClosed(() => {
       setConnected(false);
-      transport.connect(); // reconnect; resume from lastSeq on next open
-    };
-    transport.onClosed(onClosed);
+      // Delayed, or an unreachable relay spins a synchronous reconnect loop.
+      retry = setTimeout(() => transport.connect(), 1000);
+    });
     transport.connect();
     const tick = setInterval(() => setLastSeq(transport.lastSeq), 1000);
     return () => {
       clearInterval(tick);
+      if (retry) clearTimeout(retry);
+      offOpen();
+      offClosed();
       transport.dispose();
     };
   }, [transport]);
@@ -73,7 +78,7 @@ export function GenWorkspaceProvider({ instanceId, url, Workspace, children }: G
 
   return (
     <GenWorkspaceContext.Provider value={value}>
-      <Workspace transport={transport} routes={MOUNT_ROUTES}>{children}</Workspace>
+      <Workspace transport={transport} routes={MOUNT_ROUTES} />
       {children}
     </GenWorkspaceContext.Provider>
   );
