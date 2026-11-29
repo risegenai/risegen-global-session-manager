@@ -3,3 +3,6 @@
 .risegen/quality-gate.json
 
 .risegen/quality-session.json
+
+node_modules/
+client/dist/

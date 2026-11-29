@@ -1,0 +1,216 @@
+// @vitest-environment jsdom
+// Mounts the REAL provider + transport over a fake socket. Counters: 1 live
+// message handler while mounted and 0 after unmount; 3 streamed chunks -> 1
+// block; 1 permission request -> exactly 1 wire reply (a second click sends 0
+// more); 1 prompt frame carrying the typed text; 1 tree machine after the
+// `_gen/tree` reply.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { act, StrictMode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { GenWorkspaceProvider } from '../GenWorkspaceProvider.js';
+import { useWorkspaceState, type WorkspaceState } from '../useWorkspaceState.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+class FakeSocket {
+  static last: FakeSocket;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public url: string) {
+    FakeSocket.last = this;
+    queueMicrotask(() => this.onopen?.());
+  }
+  send(data: string): void {
+    this.sent.push(data);
+  }
+  close(): void {
+    this.onclose?.();
+  }
+  deliver(frame: Record<string, unknown>, seq = 1): void {
+    this.onmessage?.({ data: JSON.stringify({ i: 'i1', c: 0, s: seq, f: frame }) });
+  }
+  /** The ACP frames sent, unwrapped from the mux envelope. */
+  frames(): Array<Record<string, unknown>> {
+    return this.sent.map((s) => (JSON.parse(s) as { f?: Record<string, unknown> }).f ?? (JSON.parse(s) as Record<string, unknown>));
+  }
+}
+
+let root: Root | undefined;
+let container: HTMLElement | undefined;
+let state: WorkspaceState | undefined;
+
+function Probe(): null {
+  state = useWorkspaceState({ accountId: 'a1', instanceId: 'i1', workspaceId: 'w1' });
+  return null;
+}
+
+async function mount(strict = false): Promise<FakeSocket> {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const tree = (
+    <GenWorkspaceProvider instanceId="i1" url="wss://gsm.test/live" Workspace={() => null}>
+      <Probe />
+    </GenWorkspaceProvider>
+  );
+  await act(async () => {
+    root?.render(strict ? <StrictMode>{tree}</StrictMode> : tree);
+    await Promise.resolve();
+  });
+  return FakeSocket.last;
+}
+
+const chunk = (text: string) => ({
+  jsonrpc: '2.0',
+  method: 'session/update',
+  params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } },
+});
+
+const PERMISSION = {
+  jsonrpc: '2.0',
+  id: 42,
+  method: 'session/request_permission',
+  params: {
+    toolCall: { title: 'Write file' },
+    options: [
+      { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+    ],
+  },
+};
+
+beforeEach(() => {
+  (globalThis as { WebSocket?: unknown }).WebSocket = FakeSocket;
+  state = undefined;
+});
+
+afterEach(async () => {
+  await act(async () => {
+    root?.unmount();
+  });
+  container?.remove();
+  root = undefined;
+  container = undefined;
+});
+
+describe('useWorkspaceState', () => {
+  it('connects and reports the instance as listening (counter: connected true)', async () => {
+    const sock = await mount();
+    expect(sock).toBeDefined();
+    expect(state?.connected).toBe(true);
+    const healthReq = sock.frames().find((f) => f.method === '_gen/health');
+    expect(healthReq).toBeDefined();
+    await act(async () => {
+      sock.deliver(
+        { jsonrpc: '2.0', id: healthReq?.id, result: { health: 'listening', capacity: { sessions: 1, total_sessions: 2, queued_prompts: 0 } } },
+        4,
+      );
+      await Promise.resolve();
+    });
+    expect(state?.instance.health).toBe('listening');
+    expect(state?.instance.capacity.total_sessions).toBe(2);
+  });
+
+  it('coalesces 3 streamed chunks into 1 block (counter: 1 block, text abc)', async () => {
+    const sock = await mount();
+    await act(async () => {
+      sock.deliver(chunk('a'), 1);
+      sock.deliver(chunk('b'), 2);
+      sock.deliver(chunk('c'), 3);
+    });
+    expect(state?.transcript.blocks.length).toBe(1);
+    expect(state?.transcript.blocks[0].text).toBe('abc');
+  });
+
+  it('StrictMode double-mount keeps one handler (counter: text a, a leaked handler yields aa)', async () => {
+    const sock = await mount(true);
+    await act(async () => {
+      sock.deliver(chunk('a'), 1);
+    });
+    expect(state?.transcript.blocks.length).toBe(1);
+    expect(state?.transcript.blocks[0].text).toBe('a');
+  });
+
+  it('a permission request produces exactly one reply, a second click none (counter: 1, then 0)', async () => {
+    const sock = await mount();
+    await act(async () => {
+      sock.deliver(PERMISSION, 1);
+    });
+    expect(state?.decision?.state).toBe('pending');
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.decision?.onAllow?.();
+    });
+    const replies = sock.frames().slice(before).filter((f) => f.id === 42);
+    expect(replies.length).toBe(1);
+    expect(replies[0].result).toEqual({ outcome: { outcome: 'selected', optionId: 'yes' } });
+    expect(state?.decision?.state).toBe('allowed');
+    const mid = sock.frames().length;
+    await act(async () => {
+      state?.decision?.onDeny?.();
+    });
+    expect(sock.frames().slice(mid).filter((f) => f.id === 42).length).toBe(0);
+    expect(state?.decision?.state).toBe('allowed');
+  });
+
+  it('sends the typed draft as one prompt frame (counter: 1 session/prompt)', async () => {
+    const sock = await mount();
+    await act(async () => {
+      state?.composer.onValueChange?.('hello gen');
+    });
+    expect(state?.composer.value).toBe('hello gen');
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.composer.onSend?.('hello gen');
+      await Promise.resolve();
+    });
+    const sent = sock.frames().slice(before);
+    const created = sent.filter((f) => f.method === '_gen/sessions/new');
+    expect(created.length).toBe(1);
+    const newId = created[0].id as number;
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: newId, result: { session_id: 's9' } }, 5);
+      await Promise.resolve();
+    });
+    const prompts = sock.frames().filter((f) => f.method === 'session/prompt');
+    expect(prompts.length).toBe(1);
+    expect(prompts[0].params).toEqual({ sessionId: 's9', prompt: [{ type: 'text', text: 'hello gen' }] });
+    expect(state?.composer.value).toBe('');
+  });
+
+  it('fills the navigator from the _gen/tree reply (counter: 1 machine, 1 session)', async () => {
+    const sock = await mount();
+    const tree = sock.frames().find((f) => f.method === '_gen/tree');
+    expect(tree).toBeDefined();
+    await act(async () => {
+      sock.deliver(
+        {
+          jsonrpc: '2.0',
+          id: tree?.id,
+          result: {
+            machines: [
+              {
+                machine_id: 'm1',
+                instances: [
+                  {
+                    instance_id: 'i1',
+                    name: 'gen',
+                    health: 'listening',
+                    workspaces: [{ workspace_id: 'w1', name: 'repo', path: '/repo', sessions: [{ session_id: 's1', title: 't', activity: 'idle' }] }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        7,
+      );
+      await Promise.resolve();
+    });
+    expect(state?.navigator.machines.length).toBe(1);
+    expect(state?.navigator.machines[0].instances[0].sessions.length).toBe(1);
+  });
+});
