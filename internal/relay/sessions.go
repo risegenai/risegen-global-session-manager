@@ -240,3 +240,42 @@ func (s *SessionStore) Detach(sessionID string) (*SessionRecord, error) {
 	out := *rec
 	return &out, nil
 }
+
+// OverviewResult aggregates session counts for a workspace (gen-methods B: _gen/sessions/overview).
+type OverviewResult struct {
+	Total    int `json:"total"`
+	Open     int `json:"open"`
+	Archived int `json:"archived"`
+}
+
+// Overview counts sessions in workspaceID by state (gen-methods B: _gen/sessions/overview).
+func (s *SessionStore) Overview(workspaceID string) OverviewResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var r OverviewResult
+	for _, id := range s.byWorkspace[workspaceID] {
+		rec := s.m[id]
+		r.Total++
+		switch rec.State {
+		case "open":
+			r.Open++
+		case "archived":
+			r.Archived++
+		}
+	}
+	return r
+}
+
+// Standalone returns copies of detached sessions (WorkspaceID == "") (gen-methods B: _gen/sessions/standalone).
+func (s *SessionStore) Standalone() []*SessionRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]*SessionRecord, 0)
+	for _, rec := range s.m {
+		if rec.WorkspaceID == "" {
+			c := *rec
+			out = append(out, &c)
+		}
+	}
+	return out
+}
