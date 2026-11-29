@@ -97,3 +97,62 @@ func (s *SessionStore) List(workspaceID, query string) []*SessionRecord {
 	}
 	return out
 }
+
+// Rename sets the session title and returns a copy (gen-methods B: _gen/sessions/rename).
+func (s *SessionStore) Rename(sessionID, title string) (*SessionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.m[sessionID]
+	if !ok {
+		return nil, fmt.Errorf("relay: unknown session_id %q", sessionID)
+	}
+	rec.Title = title
+	out := *rec
+	return &out, nil
+}
+
+// Archive marks the session archived and returns a copy (gen-methods B: _gen/sessions/archive).
+func (s *SessionStore) Archive(sessionID string) (*SessionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.m[sessionID]
+	if !ok {
+		return nil, fmt.Errorf("relay: unknown session_id %q", sessionID)
+	}
+	rec.State = "archived"
+	out := *rec
+	return &out, nil
+}
+
+// Unarchive reopens the session and returns a copy (gen-methods B: _gen/sessions/unarchive).
+func (s *SessionStore) Unarchive(sessionID string) (*SessionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.m[sessionID]
+	if !ok {
+		return nil, fmt.Errorf("relay: unknown session_id %q", sessionID)
+	}
+	rec.State = "open"
+	out := *rec
+	return &out, nil
+}
+
+// Delete removes the session from the store and its workspace index (gen-methods B: _gen/sessions/delete).
+func (s *SessionStore) Delete(sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.m[sessionID]
+	if !ok {
+		return fmt.Errorf("relay: unknown session_id %q", sessionID)
+	}
+	delete(s.m, sessionID)
+	ids := s.byWorkspace[rec.WorkspaceID]
+	kept := ids[:0]
+	for _, id := range ids {
+		if id != sessionID {
+			kept = append(kept, id)
+		}
+	}
+	s.byWorkspace[rec.WorkspaceID] = kept
+	return nil
+}
