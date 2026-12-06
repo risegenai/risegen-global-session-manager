@@ -119,9 +119,31 @@ func (r *Router) handleMuxInstance(w http.ResponseWriter, req *http.Request, ins
 	r.Logger.Info("live mux instance registered", "instance", instanceID, "account", account)
 
 	for {
-		_, raw, err := conn.ReadMessage()
+		mt, raw, err := conn.ReadMessage()
 		if err != nil {
 			break
+		}
+		if mt == websocket.BinaryMessage {
+			bf, derr := relay.DecodeBinary(raw)
+			if derr != nil {
+				continue
+			}
+			inst.mu.Lock()
+			ch := inst.channels[int64(bf.ChannelID)]
+			inst.mu.Unlock()
+			if ch == nil {
+				continue
+			}
+			ch.sendMu.Lock()
+			werr := ch.conn.WriteMessage(websocket.BinaryMessage, raw) // VERBATIM
+			ch.sendMu.Unlock()
+			if werr != nil {
+				inst.mu.Lock()
+				delete(inst.channels, ch.c)
+				inst.mu.Unlock()
+				ch.conn.Close()
+			}
+			continue
 		}
 		f, derr := relay.DecodeFrame(raw)
 		if derr != nil {
@@ -202,9 +224,23 @@ func (r *Router) handleMuxAttach(w http.ResponseWriter, req *http.Request, insta
 	}()
 
 	for {
-		_, raw, err := conn.ReadMessage()
+		mt, raw, err := conn.ReadMessage()
 		if err != nil {
 			return
+		}
+		if mt == websocket.BinaryMessage {
+			bf, derr := relay.DecodeBinary(raw)
+			if derr != nil {
+				continue
+			}
+			out := relay.EncodeBinary(relay.BinaryFrame{Kind: bf.Kind, ChannelID: uint64(ch.c), Seq: bf.Seq, Payload: bf.Payload})
+			inst.sendMu.Lock()
+			werr := inst.conn.WriteMessage(websocket.BinaryMessage, out)
+			inst.sendMu.Unlock()
+			if werr != nil {
+				return
+			}
+			continue
 		}
 		f, derr := relay.DecodeFrame(raw)
 		if derr != nil {
