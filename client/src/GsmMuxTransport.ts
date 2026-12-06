@@ -4,7 +4,7 @@
 // carried VERBATIM; binary side channels share the seq space. Pure transport, no React.
 
 import { ResumeState } from './resume.js';
-import { decodeSideFrame, type SideFrame } from './sidechannels.js';
+import { decodeSideFrame, encodeSideFrame, SideChannelKind, type SideFrame } from './sidechannels.js';
 
 export type AcpMessage = Record<string, unknown>;
 
@@ -90,6 +90,16 @@ export class GsmMuxTransport {
     this.seq += 1;
     const env: MuxEnvelope = { i: this.opts.instanceId, c: 0, s, f: message };
     this.ws.send(JSON.stringify(env));
+  }
+
+  // Binary side-channel send. Shares the seq space with text send(). channel defaults
+  // to 0; the GSM attach path rewrites 0 -> the assigned channel (same rule as text c:0).
+  sendSideFrame(kind: SideChannelKind, payload: Uint8Array, channel = 0): void {
+    if (!this.ws) throw new Error('GsmMuxTransport: not connected');
+    const s = this.seq;
+    this.seq += 1;
+    const frame = encodeSideFrame(kind, channel, s, payload);
+    this.ws.send(frame); // Uint8Array => BINARY frame, not JSON text
   }
 
   // Returns the remover: a consumer that re-subscribes (React effect re-run,

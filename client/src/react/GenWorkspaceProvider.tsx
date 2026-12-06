@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GsmMuxTransport, MOUNT_ROUTES, type AcpMessage } from '../GsmMuxTransport.js';
-import type { SideFrame } from '../sidechannels.js';
+import type { SideFrame, SideChannelKind } from '../sidechannels.js';
 
 export interface WorkspaceProps {
   transport: GsmMuxTransport;
@@ -19,6 +19,7 @@ export interface GenWorkspaceContextValue {
   connected: boolean;
   lastSeq: number;
   send: (m: AcpMessage) => void;
+  sendSideFrame: (kind: SideChannelKind, payload: Uint8Array, channel?: number) => void;
   onMessage: (h: (m: AcpMessage) => void) => () => void;
   onSideFrame: (h: (f: SideFrame) => void) => () => void;
 }
@@ -70,6 +71,7 @@ export function GenWorkspaceProvider({ instanceId, url, Workspace, children }: G
       connected,
       lastSeq,
       send: (m) => transport.send(m),
+      sendSideFrame: (kind, payload, channel) => transport.sendSideFrame(kind, payload, channel),
       onMessage: (h) => transport.onMessage(h),
       onSideFrame: (h) => transport.onSideFrame(h),
     }),
