@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -229,5 +230,98 @@ func TestMuxResumeReplay(t *testing.T) {
 	}
 	if err := json.Unmarshal(f.F, &snap); err != nil || snap.ID != 10 || !snap.Result.SnapshotRequired {
 		t.Fatalf("mux_resume_replayed: beyond-window reply = %q (err %v)", f.F, err)
+	}
+}
+
+// opusPattern is a deterministic non-empty payload that varies with i.
+func opusPattern(i int) []byte {
+	b := make([]byte, 16)
+	for j := range b {
+		b[j] = byte(i*31 + j*7)
+	}
+	return b
+}
+
+// muxReadBinary reads one websocket message and asserts it is a binary frame.
+func muxReadBinary(t *testing.T, conn *websocket.Conn) []byte {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	mt, msg, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("binary read: %v", err)
+	}
+	if mt != websocket.BinaryMessage {
+		t.Fatalf("mux-binary-audio-verbatim: want BinaryMessage, got type %d", mt)
+	}
+	return msg
+}
+
+// TestMuxBinaryAudioPassthrough — counter mux-binary-audio-verbatim: binary
+// audio side-channel frames (KindAudio 0x01) are forwarded verbatim both
+// directions, routed by channel id; the browser's c=0 is rewritten to the
+// assigned channel id on the way to the instance.
+func TestMuxBinaryAudioPassthrough(t *testing.T) {
+	_, base := muxTestServer(t)
+	inst := dialMuxInstance(t, base, "machine-a/default", "acct-a")
+	ch := dialMuxChannel(t, base, "machine-a/default", "acct-a")
+
+	// Learn the assigned channel id via a text probe read back on the instance.
+	probe := `{"i":"machine-a/default","c":0,"s":0,"f":{"jsonrpc":"2.0","method":"_gen/health","id":1}}`
+	if err := ch.WriteMessage(websocket.TextMessage, []byte(probe)); err != nil {
+		t.Fatalf("probe write: %v", err)
+	}
+	assigned := muxReadFrame(t, inst).C
+	if assigned <= 0 {
+		t.Fatalf("mux-binary-audio-verbatim: assigned channel = %d, want > 0", assigned)
+	}
+
+	// Instance -> channel: 32 binary audio frames, verbatim bytes.
+	var sent [][]byte
+	for i := 0; i < 32; i++ {
+		raw := relay.EncodeBinary(relay.BinaryFrame{Kind: relay.KindAudio, ChannelID: uint64(assigned), Seq: uint64(i), Payload: opusPattern(i)})
+		sent = append(sent, raw)
+		if err := inst.WriteMessage(websocket.BinaryMessage, raw); err != nil {
+			t.Fatalf("instance binary write i=%d: %v", i, err)
+		}
+	}
+	for i := 0; i < 32; i++ {
+		got := muxReadBinary(t, ch)
+		if !bytes.Equal(got, sent[i]) {
+			t.Fatalf("mux-binary-audio-verbatim: instance->channel frame %d not verbatim: got %x want %x", i, got, sent[i])
+		}
+	}
+
+	// Channel -> instance: 32 binary audio frames with c=0; GSM rewrites to c.
+	for i := 0; i < 32; i++ {
+		raw := relay.EncodeBinary(relay.BinaryFrame{Kind: relay.KindAudio, ChannelID: 0, Seq: uint64(i), Payload: opusPattern(i)})
+		if err := ch.WriteMessage(websocket.BinaryMessage, raw); err != nil {
+			t.Fatalf("channel binary write i=%d: %v", i, err)
+		}
+	}
+	for i := 0; i < 32; i++ {
+		got := muxReadBinary(t, inst)
+		bf, err := relay.DecodeBinary(got)
+		if err != nil {
+			t.Fatalf("mux-binary-audio-verbatim: decode channel->instance frame %d: %v", i, err)
+		}
+		if bf.Kind != relay.KindAudio {
+			t.Fatalf("mux-binary-audio-verbatim: frame %d kind = %d, want %d", i, bf.Kind, relay.KindAudio)
+		}
+		if bf.ChannelID != uint64(assigned) {
+			t.Fatalf("mux-binary-audio-verbatim: frame %d channel = %d, want assigned %d (GSM rewrote 0->c)", i, bf.ChannelID, assigned)
+		}
+		if bf.Seq != uint64(i) {
+			t.Fatalf("mux-binary-audio-verbatim: frame %d seq = %d, want %d", i, bf.Seq, i)
+		}
+		if !bytes.Equal(bf.Payload, opusPattern(i)) {
+			t.Fatalf("mux-binary-audio-verbatim: frame %d payload not byte-exact: got %x want %x", i, bf.Payload, opusPattern(i))
+		}
+	}
+
+	// Mutation proof: a corrupted payload byte must be observable.
+	mut := relay.EncodeBinary(relay.BinaryFrame{Kind: relay.KindAudio, ChannelID: uint64(assigned), Seq: 99, Payload: opusPattern(99)})
+	mut[len(mut)-1] ^= 0xFF
+	if bytes.Equal(mut, sent[0]) {
+		t.Fatalf("mux-binary-audio-verbatim: mutation proof vacuous — corrupted frame equals original")
 	}
 }

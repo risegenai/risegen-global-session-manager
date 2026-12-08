@@ -19,13 +19,34 @@ interface Pending {
 export class Rpc {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
-  private readonly off: () => void;
+  private off: (() => void) | null = null;
 
   constructor(
     private readonly transport: RpcTransport,
     private readonly timeoutMs = 15000,
   ) {
-    this.off = transport.onMessage((m) => this.settle(m));
+    this.attach();
+  }
+
+  /** Re-subscribe after a detach (StrictMode remount reuses the memoized Rpc). */
+  attach(): void {
+    if (this.off) return;
+    this.off = this.transport.onMessage((m) => this.settle(m));
+  }
+
+  /** Unsubscribe and reject pending; the instance stays reusable via attach(). */
+  detach(): void {
+    this.off?.();
+    this.off = null;
+    for (const [, entry] of this.pending) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.reject(new Error('rpc disposed'));
+    }
+    this.pending.clear();
+  }
+
+  dispose(): void {
+    this.detach();
   }
 
   get inFlight(): number {
@@ -67,14 +88,5 @@ export class Rpc {
       return;
     }
     entry.resolve(message.result);
-  }
-
-  dispose(): void {
-    this.off();
-    for (const [, entry] of this.pending) {
-      if (entry.timer) clearTimeout(entry.timer);
-      entry.reject(new Error('rpc disposed'));
-    }
-    this.pending.clear();
   }
 }

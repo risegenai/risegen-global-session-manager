@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AcpMessage } from '../GsmMuxTransport.js';
 import { appendUpdate, commandsFrom, planFrom, type PaletteCommand, type PlanItem, type TranscriptBlock } from '../workspace/feed.js';
 import { mapChanges, mapDiff, mapHealth, mapMachines, mapTree, type ChangeFile, type DiffView, type InstanceCapacity, type InstanceHealth, type MachineView, type TreeMachine } from '../workspace/panels.js';
+import { mapAttachments, mapContext, mapGoals, mapMentions, mapQueue, mapRewind, type Attachment, type ContextUsage, type Goal, type Mention, type Snapshot } from '../workspace/extended.js';
+import { mapAgents, mapArtifacts, mapFiles, mapInterrupted, mapNotices, mapWorkspaces, type Agent, type Artifact, type FileNode, type InterruptedSession, type Notice, type WorkspaceView } from '../workspace/extended2.js';
 import { decisionReply, permissionFrom, resolveDecision, type DecisionAction, type PendingPermission } from '../workspace/permission.js';
 import { Rpc } from '../workspace/rpc.js';
 import { useGenWorkspace } from './GenWorkspaceProvider.js';
@@ -43,6 +45,18 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
   const [query, setQuery] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [context, setContext] = useState<ContextUsage>({ usedTokens: 0, maxTokens: 0 });
+  const [queue, setQueue] = useState<string[]>([]);
+  const [rewind, setRewind] = useState<Snapshot[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [mentions, setMentions] = useState<Mention[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [fileNodes, setFileNodes] = useState<FileNode[]>([]);
+  const [interrupted, setInterrupted] = useState<InterruptedSession[]>([]);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   const [sessionId, setSessionId] = useState(opts.sessionId ?? '');
   const sessionRef = useRef(sessionId);
   sessionRef.current = sessionId;
@@ -50,7 +64,10 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
   permissionRef.current = permission;
 
   const rpc = useMemo(() => new Rpc(transport), [transport]);
-  useEffect(() => () => rpc.dispose(), [rpc]);
+  useEffect(() => {
+    rpc.attach();
+    return () => rpc.detach();
+  }, [rpc]);
 
   // One subscription per transport. The remover is what keeps a re-run from
   // appending every streamed block a second time (SC-004: 0 duplicates).
@@ -109,6 +126,66 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     };
   }, [connected, target, sessionId, workspaceId, call]);
 
+  // Wave-2 conversation feeds: session-scoped, each settles on its own reply
+  // (FR-023/037) so one slow capability never blanks the others.
+  useEffect(() => {
+    if (!connected || !sessionId) return;
+    let live = true;
+    void call('_gen/goals/list', { sessionId }).then((r) => {
+      if (live) setGoals(mapGoals(r));
+    });
+    void call('_gen/context', { sessionId }).then((r) => {
+      if (live) setContext(mapContext(r));
+    });
+    void call('_gen/prompts/queue', { sessionId }).then((r) => {
+      if (live) setQueue(mapQueue(r));
+    });
+    void call('_gen/rewind/list', { sessionId }).then((r) => {
+      if (live) setRewind(mapRewind(r));
+    });
+    void call('_gen/attachments/list', { sessionId }).then((r) => {
+      if (live) setAttachments(mapAttachments(r));
+    });
+    void call('_gen/mentions/list', { query: '' }).then((r) => {
+      if (live) setMentions(mapMentions(r));
+    });
+    return () => {
+      live = false;
+    };
+  }, [connected, sessionId, call]);
+
+  // Wave-2 inspector/navigator/manage feeds: each settles on its own reply
+  // (FR-023/037) so one slow capability never blanks the others.
+  useEffect(() => {
+    if (!connected) return;
+    let live = true;
+    if (sessionId) {
+      void call('_gen/subagents/list', { sessionId }).then((r) => {
+        if (live) setAgents(mapAgents(r));
+      });
+      void call('_gen/artifacts/list', { sessionId }).then((r) => {
+        if (live) setArtifacts(mapArtifacts(r));
+      });
+    }
+    if (workspaceId) {
+      void call('_gen/files/list', { workspaceId }).then((r) => {
+        if (live) setFileNodes(mapFiles(r));
+      });
+    }
+    void call('_gen/sessions/interrupted/list', {}).then((r) => {
+      if (live) setInterrupted(mapInterrupted(r));
+    });
+    void call('_gen/guard/notices', {}).then((r) => {
+      if (live) setNotices(mapNotices(r));
+    });
+    void call('_gen/workspaces/list', { instanceId }).then((r) => {
+      if (live) setWorkspaces(mapWorkspaces(r));
+    });
+    return () => {
+      live = false;
+    };
+  }, [connected, sessionId, workspaceId, instanceId, call]);
+
   const selectFile = useCallback(
     (path: string) => {
       void call('_gen/changes/diff', { workspaceId, path, mode }).then((r) => setDiff(mapDiff(r)));
@@ -157,6 +234,85 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     [transport],
   );
 
+  // Wave-2 dispatchers: each rides the same `call` and refreshes its own feed.
+  const onRestore = useCallback(
+    (snapshotId: string) => {
+      void call('_gen/rewind/restore', { snapshotId });
+    },
+    [call],
+  );
+
+  const refreshInterrupted = useCallback(() => {
+    void call('_gen/sessions/interrupted/list', {}).then((r) => setInterrupted(mapInterrupted(r)));
+  }, [call]);
+
+  const onResume = useCallback(
+    (id: string) => {
+      void call('_gen/sessions/interrupted/resume', { sessionId: id }).then(() => refreshInterrupted());
+    },
+    [call, refreshInterrupted],
+  );
+
+  const onDismiss = useCallback(
+    (id: string) => {
+      void call('_gen/sessions/interrupted/dismiss', { sessionId: id }).then(() => refreshInterrupted());
+    },
+    [call, refreshInterrupted],
+  );
+
+  const onGuardOverride = useCallback(
+    (reason: string) => {
+      void call('_gen/guard/override', { reason });
+    },
+    [call],
+  );
+
+  const onQueue = useCallback(
+    (text: string) => {
+      void call('_gen/prompts/queue', { sessionId: sessionRef.current, text });
+    },
+    [call],
+  );
+
+  const onSetGoal = useCallback(
+    (goalId: string, text: string, status: Goal['status']) => {
+      void call('_gen/goals/set', { sessionId: sessionRef.current, goalId, text, status });
+    },
+    [call],
+  );
+
+  const refreshWorkspaces = useCallback(() => {
+    void call('_gen/workspaces/list', { instanceId }).then((r) => setWorkspaces(mapWorkspaces(r)));
+  }, [call, instanceId]);
+
+  const onTrust = useCallback(
+    (id: string) => {
+      void call('_gen/workspaces/trust', { workspaceId: id }).then(() => refreshWorkspaces());
+    },
+    [call, refreshWorkspaces],
+  );
+
+  const onRole = useCallback(
+    (id: string, role: 'primary' | 'secondary') => {
+      void call('_gen/workspaces/role', { workspaceId: id, role }).then(() => refreshWorkspaces());
+    },
+    [call, refreshWorkspaces],
+  );
+
+  const onRenameWorkspace = useCallback(
+    (id: string, name: string) => {
+      void call('_gen/workspaces/rename', { workspaceId: id, name }).then(() => refreshWorkspaces());
+    },
+    [call, refreshWorkspaces],
+  );
+
+  const onRemove = useCallback(
+    (id: string) => {
+      void call('_gen/workspaces/remove', { workspaceId: id }).then(() => refreshWorkspaces());
+    },
+    [call, refreshWorkspaces],
+  );
+
   return {
     connected,
     sessionId,
@@ -193,6 +349,43 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
           onCancel: () => decide('cancel'),
         }
       : undefined,
+    extended: {
+      mentions: { mentions },
+      attachments: { items: attachments },
+      queue: { prompts: queue },
+      goals: { goals },
+      context,
+      rewind: { snapshots: rewind },
+      agents: { agents },
+      artifacts: { artifacts },
+      files: { entries: fileNodes },
+      session: (() => {
+        if (!sessionId) return undefined;
+        const entry = tree.flatMap((m) => m.instances).flatMap((i) => i.sessions).find((s) => s.sessionId === sessionId);
+        return entry ? { sessionId, title: entry.title || sessionId.slice(0, 8), state: entry.state } : undefined;
+      })(),
+      interrupted: { sessions: interrupted.map((item) => ({ ...item, workspaceId: workspaceId ?? '' })), onResume, onDismiss },
+      notices: { notices },
+      manage: (() => {
+        const selected = workspaces.find((w) => w.workspaceId === workspaceId) ?? workspaces.find((w) => w.role === 'primary') ?? workspaces[0];
+        if (!selected) return undefined;
+        return {
+          workspaceId: selected.workspaceId,
+          name: selected.name,
+          path: selected.path,
+          trusted: selected.trusted,
+          role: selected.role,
+          onTrust,
+          onRemove,
+          onSetRole: onRole,
+          onRename: (id: string) => {
+            const name = window.prompt('Rename workspace', selected.name);
+            if (name && name !== selected.name) onRenameWorkspace(id, name);
+          },
+        };
+      })(),
+      splitView: sessionId ? { viewport: 'desktop' as const, panes: [sessionId] } : undefined,
+    },
     setPaletteOpen,
   };
 }
