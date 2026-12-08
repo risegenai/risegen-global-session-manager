@@ -1,0 +1,70 @@
+name: publish-client
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - ".github/workflows/publish-client.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@lakenbeach"
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.RISEGEN_SURFACES_NPM_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Check if version already published
+        id: check
+        run: |
+          PKG_NAME="$(node -p "require('./package.json').name")"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "publish: ${PKG_NAME}@${PKG_VERSION} already exists on the registry — skipping npm publish."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.RISEGEN_SURFACES_NPM_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Publish
+        if: steps.check.outputs.already_published == 'false'
+        run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.RISEGEN_SURFACES_NPM_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Registry read-back (independent of the publish step's own report)
+        run: |
+          PKG_NAME="$(node -p "require('./package.json').name")"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          npm view "${PKG_NAME}@${PKG_VERSION}" name version dist.tarball
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.RISEGEN_SURFACES_NPM_TOKEN || secrets.GITHUB_TOKEN }}
