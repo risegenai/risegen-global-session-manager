@@ -48,6 +48,8 @@ func dialAttachHistory(t *testing.T, r *Router) (*websocket.Conn, *websocket.Con
 		t.Fatalf("send registration: %v", err)
 	}
 
+	awaitDaemonRegistered(t, r, "machine-a")
+
 	clientURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/live/sessions/sess-1"
 	clientConn, resp, err := dialer.Dial(clientURL, http.Header{
 		"Authorization": []string{"Bearer " + mintLiveJWT(t, "acct-a", time.Now().Add(time.Hour))},
@@ -216,6 +218,8 @@ func TestAttachForeignAccountReadsNoHistory(t *testing.T) {
 	if err := daemonConn.WriteJSON(reg); err != nil {
 		t.Fatalf("send registration: %v", err)
 	}
+
+	awaitDaemonRegistered(t, r, "machine-a")
 
 	clientURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/live/sessions/sess-1"
 	_, resp, err := dialer.Dial(clientURL, http.Header{

@@ -37,6 +37,8 @@ func TestLiveFrameForwardedToAttachedClient(t *testing.T) {
 		t.Fatalf("send registration: %v", err)
 	}
 
+	awaitDaemonRegistered(t, r, "machine-a")
+
 	clientURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/live/sessions/sess-1"
 	clientConn, resp, err := dialer.Dial(clientURL, http.Header{
 		"Authorization": []string{"Bearer " + mintLiveJWT(t, "acct-a", time.Now().Add(time.Hour))},
