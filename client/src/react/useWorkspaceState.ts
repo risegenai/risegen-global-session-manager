@@ -57,6 +57,11 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
   const [interrupted, setInterrupted] = useState<InterruptedSession[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
+  // Explicit prop wins; otherwise fall back to the primary/first registered workspace.
+  const resolvedWorkspaceId =
+    workspaceId ??
+    workspaces.find((w) => w.role === 'primary')?.workspaceId ??
+    workspaces[0]?.workspaceId;
   const [sessionId, setSessionId] = useState(opts.sessionId ?? '');
   const sessionRef = useRef(sessionId);
   sessionRef.current = sessionId;
@@ -114,17 +119,17 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     };
   }, [connected, accountId, instanceId, call]);
 
-  const target = sessionId || workspaceId;
+  const target = sessionId || resolvedWorkspaceId;
   useEffect(() => {
     if (!connected || !target) return;
     let live = true;
-    void call('_gen/changes/list', sessionId ? { sessionId } : { workspaceId }).then((r) => {
+    void call('_gen/changes/list', sessionId ? { sessionId } : { workspaceId: resolvedWorkspaceId }).then((r) => {
       if (live) setFiles(mapChanges(r));
     });
     return () => {
       live = false;
     };
-  }, [connected, target, sessionId, workspaceId, call]);
+  }, [connected, target, sessionId, resolvedWorkspaceId, call]);
 
   // Wave-2 conversation feeds: session-scoped, each settles on its own reply
   // (FR-023/037) so one slow capability never blanks the others.
@@ -167,8 +172,8 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
         if (live) setArtifacts(mapArtifacts(r));
       });
     }
-    if (workspaceId) {
-      void call('_gen/files/list', { workspaceId }).then((r) => {
+    if (resolvedWorkspaceId) {
+      void call('_gen/files/list', { workspaceId: resolvedWorkspaceId }).then((r) => {
         if (live) setFileNodes(mapFiles(r));
       });
     }
@@ -184,13 +189,13 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     return () => {
       live = false;
     };
-  }, [connected, sessionId, workspaceId, instanceId, call]);
+  }, [connected, sessionId, resolvedWorkspaceId, instanceId, call]);
 
   const selectFile = useCallback(
     (path: string) => {
-      void call('_gen/changes/diff', { workspaceId, path, mode }).then((r) => setDiff(mapDiff(r)));
+      void call('_gen/changes/diff', { workspaceId: resolvedWorkspaceId, path, mode }).then((r) => setDiff(mapDiff(r)));
     },
-    [call, workspaceId, mode],
+    [call, resolvedWorkspaceId, mode],
   );
 
   const send = useCallback(
@@ -202,7 +207,7 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
       void (async () => {
         let id = sessionRef.current;
         if (!id) {
-          const created = (await call('_gen/sessions/new', { workspaceId })) as { session_id?: string } | undefined;
+          const created = (await call('_gen/sessions/new', { workspaceId: resolvedWorkspaceId })) as { session_id?: string } | undefined;
           id = created?.session_id ?? '';
           if (!id) {
             setBusy(false);
@@ -214,7 +219,7 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
         setBusy(false);
       })();
     },
-    [call, workspaceId],
+    [call, resolvedWorkspaceId],
   );
 
   const cancel = useCallback(() => {
@@ -364,10 +369,10 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
         const entry = tree.flatMap((m) => m.instances).flatMap((i) => i.sessions).find((s) => s.sessionId === sessionId);
         return entry ? { sessionId, title: entry.title || sessionId.slice(0, 8), state: entry.state } : undefined;
       })(),
-      interrupted: { sessions: interrupted.map((item) => ({ ...item, workspaceId: workspaceId ?? '' })), onResume, onDismiss },
+      interrupted: { sessions: interrupted.map((item) => ({ ...item, workspaceId: resolvedWorkspaceId ?? '' })), onResume, onDismiss },
       notices: { notices },
       manage: (() => {
-        const selected = workspaces.find((w) => w.workspaceId === workspaceId) ?? workspaces.find((w) => w.role === 'primary') ?? workspaces[0];
+        const selected = workspaces.find((w) => w.workspaceId === resolvedWorkspaceId) ?? workspaces.find((w) => w.role === 'primary') ?? workspaces[0];
         if (!selected) return undefined;
         return {
           workspaceId: selected.workspaceId,
