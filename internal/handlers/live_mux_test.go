@@ -325,3 +325,101 @@ func TestMuxBinaryAudioPassthrough(t *testing.T) {
 		t.Fatalf("mux-binary-audio-verbatim: mutation proof vacuous — corrupted frame equals original")
 	}
 }
+
+// TestMuxSessionsAppearInLiveList — counter mux_sessions_listed: sessions the
+// daemon itself reports over the mux channel (sessions/new results,
+// session/update notifications, _gen/tree rollups) must appear in
+// GET /v1/live/sessions under the instance's account and machine; a deleted
+// result drops it, and a foreign account's session never leaks. Client
+// requests alone are never trusted — the daemon is the only authority.
+func TestMuxSessionsAppearInLiveList(t *testing.T) {
+	srv, base := muxTestServer(t)
+	defer srv.Close()
+	inst := dialMuxInstance(t, base, "machine-a/default", "acct-a")
+	ch := dialMuxChannel(t, base, "machine-a/default", "acct-a")
+
+	send := func(c *websocket.Conn, msg string) {
+		t.Helper()
+		if err := c.WriteMessage(websocket.TextMessage, []byte(msg)); err != nil {
+			t.Fatalf("mux write: %v", err)
+		}
+	}
+
+	// Channel asks for a session; GSM assigns the channel id on the forward.
+	send(ch, `{"i":"machine-a/default","c":0,"s":0,"f":{"jsonrpc":"2.0","id":1,"method":"_gen/sessions/new","params":{"workspaceId":"ws-1"}}}`)
+	fwd := muxReadFrame(t, inst)
+	cid := fmt.Sprintf("%d", fwd.C)
+
+	// Daemon answers with the new session, then streams an update for another
+	// session, then answers _gen/tree with a pre-existing session.
+	send(inst, `{"i":"machine-a/default","c":`+cid+`,"s":1,"f":{"jsonrpc":"2.0","id":1,"result":{"session_id":"sess-new-1"}}}`)
+	send(inst, `{"i":"machine-a/default","c":`+cid+`,"s":2,"f":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-active-1","update":{"sessionUpdate":"agent_message_chunk"}}}}`)
+	send(inst, `{"i":"machine-a/default","c":`+cid+`,"s":3,"f":{"jsonrpc":"2.0","id":7,"result":{"machines":[{"instances":[{"workspaces":[{"sessions":[{"session_id":"sess-tree-1"}]}]}]}]}}}`)
+
+	// A foreign instance reports its own session on a different account.
+	instB := dialMuxInstance(t, base, "machine-b/default", "acct-b")
+	send(instB, `{"i":"machine-b/default","c":1,"s":0,"f":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-foreign","update":{"sessionUpdate":"agent_message_chunk"}}}}`)
+
+	listSessions := func(account string) []liveSessionEntry {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/v1/live/sessions", nil)
+		if err != nil {
+			t.Fatalf("list request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+mintLiveJWT(t, account, time.Now().Add(time.Hour)))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("list sessions: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list sessions: status = %d, want 200", resp.StatusCode)
+		}
+		var body struct {
+			Sessions []liveSessionEntry `json:"sessions"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode list: %v", err)
+		}
+		return body.Sessions
+	}
+
+	// Tracking happens on the instance read pump — poll briefly.
+	var entries []liveSessionEntry
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		entries = listSessions("acct-a")
+		if len(entries) >= 3 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	got := map[string]string{}
+	for _, e := range entries {
+		got[e.SessionID] = e.MachineID
+	}
+	for _, want := range []string{"sess-new-1", "sess-active-1", "sess-tree-1"} {
+		if got[want] != "machine-a" {
+			t.Fatalf("mux_sessions_listed: %q machine = %q, want %q (all: %v)", want, got[want], "machine-a", got)
+		}
+	}
+	if _, leaked := got["sess-foreign"]; leaked {
+		t.Fatalf("mux_sessions_listed: foreign account session leaked: %v", got)
+	}
+
+	// A delete result removes the session from the live list.
+	send(inst, `{"i":"machine-a/default","c":`+cid+`,"s":4,"f":{"jsonrpc":"2.0","id":9,"result":{"session_id":"sess-new-1","deleted":true}}}`)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		got = map[string]string{}
+		for _, e := range listSessions("acct-a") {
+			got[e.SessionID] = e.MachineID
+		}
+		if _, ok := got["sess-new-1"]; !ok {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("mux_sessions_listed: deleted session still listed: %v", got)
+}

@@ -15,6 +15,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/gorilla/websocket"
@@ -25,6 +26,90 @@ import (
 // muxHistoryWindow is the per-channel replay retention (frames). A resume
 // whose anchor fell out of the window answers {snapshot_required:true}.
 const muxHistoryWindow = 1024
+
+// muxSessionRef records a session the daemon itself reported on the mux
+// channel: the carrying instance and the machine that instance belongs to.
+// Session identity never comes from client requests — the daemon is the only
+// authority on which sessions it carries.
+type muxSessionRef struct {
+	instanceID string
+	machineID  string
+}
+
+// observeMuxSessionFrame records session ids a mux instance reports in its
+// outbound frames: session/new results ({session_id} or {sessionId}),
+// session/update notifications, every session inside a _gen/tree rollup —
+// and drops ids whose delete result reports deleted:true. Frames are still
+// forwarded verbatim; this only watches.
+func (r *Router) observeMuxSessionFrame(inst *muxInstance, f json.RawMessage) {
+	var rpc struct {
+		Method string `json:"method"`
+		Params struct {
+			SessionID string `json:"sessionId"`
+		} `json:"params"`
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(f, &rpc); err != nil {
+		return
+	}
+
+	var track, drop []string
+	if rpc.Method == "session/update" && rpc.Params.SessionID != "" {
+		track = append(track, rpc.Params.SessionID)
+	}
+	if len(rpc.Result) > 0 {
+		var res struct {
+			SessionID  string `json:"session_id"`
+			SessionIDC string `json:"sessionId"`
+			Deleted    bool   `json:"deleted"`
+			Machines   []struct {
+				Instances []struct {
+					Workspaces []struct {
+						Sessions []struct {
+							SessionID string `json:"session_id"`
+						} `json:"sessions"`
+					} `json:"workspaces"`
+				} `json:"instances"`
+			} `json:"machines"`
+		}
+		if json.Unmarshal(rpc.Result, &res) == nil {
+			sid := res.SessionID
+			if sid == "" {
+				sid = res.SessionIDC
+			}
+			if sid != "" {
+				if res.Deleted {
+					drop = append(drop, sid)
+				} else {
+					track = append(track, sid)
+				}
+			}
+			for _, m := range res.Machines {
+				for _, i := range m.Instances {
+					for _, w := range i.Workspaces {
+						for _, s := range w.Sessions {
+							if s.SessionID != "" {
+								track = append(track, s.SessionID)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(track) == 0 && len(drop) == 0 {
+		return
+	}
+	machineID, _, _ := strings.Cut(inst.id, "/")
+	r.liveMuxMu.Lock()
+	for _, id := range track {
+		r.muxSessions[id] = muxSessionRef{instanceID: inst.id, machineID: machineID}
+	}
+	for _, id := range drop {
+		delete(r.muxSessions, id)
+	}
+	r.liveMuxMu.Unlock()
+}
 
 type muxHistFrame struct {
 	s   int64
@@ -149,6 +234,7 @@ func (r *Router) handleMuxInstance(w http.ResponseWriter, req *http.Request, ins
 		if derr != nil {
 			continue
 		}
+		r.observeMuxSessionFrame(inst, f.F)
 		inst.mu.Lock()
 		ch := inst.channels[f.C]
 		inst.mu.Unlock()

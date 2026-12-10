@@ -36,6 +36,7 @@ type Router struct {
 	// Live mux channel (spec 006 T008b): instance_id -> mux connection.
 	liveMuxMu        sync.Mutex
 	liveMuxInstances map[string]*muxInstance
+	muxSessions      map[string]muxSessionRef // session_id -> carrying instance (daemon-reported)
 }
 
 // NewRouterWithLogger builds a Router with initialized live-channel state.
@@ -49,6 +50,7 @@ func NewRouterWithLogger(logger *slog.Logger) *Router {
 		liveClients:             make(map[string]map[*liveClient]bool),
 		livePermissionDecisions: make(map[permissionDecisionKey]string),
 		liveMuxInstances:        make(map[string]*muxInstance),
+		muxSessions:             make(map[string]muxSessionRef),
 	}
 }
 
@@ -77,6 +79,9 @@ func NewRouter(r *Router) http.Handler {
 	}
 	if r.liveMuxInstances == nil {
 		r.liveMuxInstances = make(map[string]*muxInstance)
+	}
+	if r.muxSessions == nil {
+		r.muxSessions = make(map[string]muxSessionRef)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", r.handleHealthz)
