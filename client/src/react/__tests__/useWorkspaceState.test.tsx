@@ -181,6 +181,64 @@ describe('useWorkspaceState', () => {
     expect(state?.composer.value).toBe('');
   });
 
+  it('newSession creates a session without a prompt and selects it (counter: 1 _gen/sessions/new, 0 session/prompt)', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    let created: string | undefined;
+    const pendingNew = state!.newSession!().then((id) => {
+      created = id;
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const pending = sock.frames().slice(before).filter((f) => f.method === '_gen/sessions/new');
+    expect(pending.length).toBe(1);
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: pending[0].id, result: { session_id: 's9' } }, 5);
+      await pendingNew;
+    });
+    expect(created).toBe('s9');
+    expect(state?.sessionId).toBe('s9');
+    expect(state?.navigator.selectedSessionId).toBe('s9');
+    expect(sock.frames().filter((f) => f.method === 'session/prompt').length).toBe(0);
+  });
+
+  it('navigator footer and search carry the real actions (counter: 1 new, palette opens)', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.navigator.footer?.onNewSession?.();
+      await Promise.resolve();
+    });
+    expect(sock.frames().slice(before).filter((f) => f.method === '_gen/sessions/new').length).toBe(1);
+    await act(async () => {
+      state?.navigator.search?.onOpen?.();
+    });
+    expect(state?.palette.open).toBe(true);
+  });
+
+  it('navigator.interrupted carries the interrupted feed with resume/dismiss', async () => {
+    const sock = await mount();
+    const req = sock.frames().find((f) => f.method === '_gen/sessions/interrupted/list');
+    expect(req).toBeDefined();
+    await act(async () => {
+      sock.deliver(
+        { jsonrpc: '2.0', id: req?.id, result: { interrupted: [{ session_id: 'x1', title: 'old', seq: 4 }] } },
+        9,
+      );
+      await Promise.resolve();
+    });
+    expect(state?.navigator.interrupted?.sessions.length).toBe(1);
+    expect(state?.navigator.interrupted?.sessions[0].sessionId).toBe('x1');
+    expect(state?.navigator.interrupted?.sessions[0].state).toBe('interrupted');
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.navigator.interrupted?.onResume?.('x1');
+      await Promise.resolve();
+    });
+    expect(sock.frames().slice(before).some((f) => f.method === '_gen/sessions/interrupted/resume')).toBe(true);
+  });
+
   it('fills the navigator from the _gen/tree reply (counter: 1 machine, 1 session)', async () => {
     const sock = await mount();
     const tree = sock.frames().find((f) => f.method === '_gen/tree');
