@@ -40,7 +40,33 @@ func (r *Router) handleLiveSessionsList(w http.ResponseWriter, req *http.Request
 			MachineID: daemon.machineID,
 		})
 	}
+	known := make(map[string]bool, len(r.liveSessions))
+	for sessionID := range r.liveSessions {
+		known[sessionID] = true
+	}
 	r.liveMu.Unlock()
+
+	// Sessions carried on the mux channel (spec 006) merge into the same list:
+	// the daemon is authoritative, a session shows only while its instance is
+	// registered under the caller's account.
+	r.liveMuxMu.Lock()
+	for sessionID, ref := range r.muxSessions {
+		if known[sessionID] {
+			continue
+		}
+		inst, ok := r.liveMuxInstances[ref.instanceID]
+		if !ok || inst.account != tokenAccount {
+			continue
+		}
+		if machine != "" && ref.machineID != machine {
+			continue
+		}
+		sessions = append(sessions, liveSessionEntry{
+			SessionID: sessionID,
+			MachineID: ref.machineID,
+		})
+	}
+	r.liveMuxMu.Unlock()
 
 	sort.Slice(sessions, func(i, j int) bool { return sessions[i].SessionID < sessions[j].SessionID })
 
