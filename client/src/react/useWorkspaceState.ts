@@ -198,6 +198,14 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     [call, resolvedWorkspaceId, mode],
   );
 
+  const newSession = useCallback(async (): Promise<string | undefined> => {
+    const created = (await call('_gen/sessions/new', { workspaceId: resolvedWorkspaceId })) as { session_id?: string } | undefined;
+    const id = created?.session_id ?? '';
+    if (!id) return undefined;
+    setSessionId(id);
+    return id;
+  }, [call, resolvedWorkspaceId]);
+
   const send = useCallback(
     (text: string) => {
       const body = text.trim();
@@ -207,19 +215,17 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
       void (async () => {
         let id = sessionRef.current;
         if (!id) {
-          const created = (await call('_gen/sessions/new', { workspaceId: resolvedWorkspaceId })) as { session_id?: string } | undefined;
-          id = created?.session_id ?? '';
+          id = (await newSession()) ?? '';
           if (!id) {
             setBusy(false);
             return;
           }
-          setSessionId(id);
         }
         await call('session/prompt', { sessionId: id, prompt: [{ type: 'text', text: body }] });
         setBusy(false);
       })();
     },
-    [call, resolvedWorkspaceId],
+    [call, newSession],
   );
 
   const cancel = useCallback(() => {
@@ -321,7 +327,24 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
   return {
     connected,
     sessionId,
-    navigator: { machines: tree, onSelectSession: (id: string) => setSessionId(id) },
+    navigator: {
+      machines: tree,
+      onSelectSession: (id: string) => setSessionId(id),
+      selectedSessionId: sessionId || undefined,
+      search: { onOpen: () => setPaletteOpen(true) },
+      footer: { onNewSession: () => void newSession() },
+      interrupted: {
+        sessions: interrupted.map((item) => ({
+          sessionId: item.sessionId,
+          workspaceId: workspaceId ?? '',
+          title: item.title,
+          state: item.state,
+        })),
+        onResume,
+        onDismiss,
+      },
+    },
+    newSession,
     transcript: { blocks },
     changes: { files, diff, mode, onSelectFile: selectFile, onModeChange: setMode },
     plan: { items: plan },
