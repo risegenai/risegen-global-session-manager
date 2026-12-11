@@ -9,10 +9,17 @@ import (
 	"sort"
 )
 
-// liveSessionEntry is one row of the sessions list response.
+// liveSessionEntry is one row of the sessions list response. Title, activity,
+// workspace and machine name are best-effort metadata learned from the
+// daemon's _gen/tree rollups; empty until a rollup mentions the session.
 type liveSessionEntry struct {
-	SessionID string `json:"session_id"`
-	MachineID string `json:"machine_id"`
+	SessionID     string `json:"session_id"`
+	MachineID     string `json:"machine_id"`
+	MachineName   string `json:"machine_name,omitempty"`
+	Workspace     string `json:"workspace_id,omitempty"`
+	WorkspaceName string `json:"workspace_name,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Activity      string `json:"activity,omitempty"`
 }
 
 // handleLiveSessionsList lists the live sessions owned by the bearer token's
@@ -62,8 +69,13 @@ func (r *Router) handleLiveSessionsList(w http.ResponseWriter, req *http.Request
 			continue
 		}
 		sessions = append(sessions, liveSessionEntry{
-			SessionID: sessionID,
-			MachineID: ref.machineID,
+			SessionID:     sessionID,
+			MachineID:     ref.machineID,
+			MachineName:   ref.machineName,
+			Workspace:     ref.workspace,
+			WorkspaceName: ref.workspaceName,
+			Title:         ref.title,
+			Activity:      ref.activity,
 		})
 	}
 	r.liveMuxMu.Unlock()

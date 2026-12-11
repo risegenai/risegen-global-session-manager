@@ -30,10 +30,17 @@ const muxHistoryWindow = 1024
 // muxSessionRef records a session the daemon itself reported on the mux
 // channel: the carrying instance and the machine that instance belongs to.
 // Session identity never comes from client requests — the daemon is the only
-// authority on which sessions it carries.
+// authority on which sessions it carries. Title/activity/workspace/hostname
+// are last-seen metadata from _gen/tree rollups; they enrich the sessions
+// list and are empty until a rollup mentions the session.
 type muxSessionRef struct {
-	instanceID string
-	machineID  string
+	instanceID    string
+	machineID     string
+	machineName   string
+	workspace     string
+	workspaceName string
+	title         string
+	activity      string
 }
 
 // observeMuxSessionFrame records session ids a mux instance reports in its
@@ -53,7 +60,10 @@ func (r *Router) observeMuxSessionFrame(inst *muxInstance, f json.RawMessage) {
 		return
 	}
 
-	var track, drop []string
+	var track []string
+	meta := map[string]muxSessionRef{}
+	var drop []string
+	machineID, _, _ := strings.Cut(inst.id, "/")
 	if rpc.Method == "session/update" && rpc.Params.SessionID != "" {
 		track = append(track, rpc.Params.SessionID)
 	}
@@ -63,10 +73,16 @@ func (r *Router) observeMuxSessionFrame(inst *muxInstance, f json.RawMessage) {
 			SessionIDC string `json:"sessionId"`
 			Deleted    bool   `json:"deleted"`
 			Machines   []struct {
-				Instances []struct {
+				MachineID  string `json:"machine_id"`
+				Hostname   string `json:"hostname"`
+				Instances  []struct {
 					Workspaces []struct {
-						Sessions []struct {
+						WorkspaceID string `json:"workspace_id"`
+						Name        string `json:"name"`
+						Sessions    []struct {
 							SessionID string `json:"session_id"`
+							Title     string `json:"title"`
+							Activity  string `json:"activity"`
 						} `json:"sessions"`
 					} `json:"workspaces"`
 				} `json:"instances"`
@@ -88,8 +104,18 @@ func (r *Router) observeMuxSessionFrame(inst *muxInstance, f json.RawMessage) {
 				for _, i := range m.Instances {
 					for _, w := range i.Workspaces {
 						for _, s := range w.Sessions {
-							if s.SessionID != "" {
-								track = append(track, s.SessionID)
+							if s.SessionID == "" {
+								continue
+							}
+							track = append(track, s.SessionID)
+							meta[s.SessionID] = muxSessionRef{
+								instanceID:    inst.id,
+								machineID:     machineID,
+								machineName:   m.Hostname,
+								workspace:     w.WorkspaceID,
+								workspaceName: w.Name,
+								title:         s.Title,
+								activity:      s.Activity,
 							}
 						}
 					}
@@ -100,10 +126,15 @@ func (r *Router) observeMuxSessionFrame(inst *muxInstance, f json.RawMessage) {
 	if len(track) == 0 && len(drop) == 0 {
 		return
 	}
-	machineID, _, _ := strings.Cut(inst.id, "/")
 	r.liveMuxMu.Lock()
 	for _, id := range track {
-		r.muxSessions[id] = muxSessionRef{instanceID: inst.id, machineID: machineID}
+		if m, ok := meta[id]; ok {
+			r.muxSessions[id] = m
+			continue
+		}
+		if _, ok := r.muxSessions[id]; !ok {
+			r.muxSessions[id] = muxSessionRef{instanceID: inst.id, machineID: machineID}
+		}
 	}
 	for _, id := range drop {
 		delete(r.muxSessions, id)
