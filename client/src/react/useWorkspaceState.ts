@@ -367,7 +367,6 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
       onSelectSession: openSession,
       selectedSessionId: sessionId || undefined,
       search: { onOpen: () => setPaletteOpen(true) },
-      workspaces,
       footer: { onNewSession: (targetWorkspaceId?: string) => void newSession(targetWorkspaceId) },
       interrupted: {
         sessions: interrupted.map((item) => ({
@@ -383,6 +382,7 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     newSession,
     openSession,
     busy,
+    workspaces,
     transcript: { blocks },
     changes: { files, diff, mode, onSelectFile: selectFile, onModeChange: setMode },
     plan: { items: plan },
