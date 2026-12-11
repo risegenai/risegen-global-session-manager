@@ -171,8 +171,16 @@ describe('useWorkspaceState', () => {
     const created = sent.filter((f) => f.method === '_gen/sessions/new');
     expect(created.length).toBe(1);
     const newId = created[0].id as number;
+    const mid = sock.frames().length;
     await act(async () => {
       sock.deliver({ jsonrpc: '2.0', id: newId, result: { session_id: 's9' } }, 5);
+      await Promise.resolve();
+    });
+    // newSession refetches the tree so the new node appears without a remount.
+    const treeCalls = sock.frames().slice(mid).filter((f) => f.method === '_gen/tree');
+    expect(treeCalls.length).toBe(1);
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: treeCalls[0].id, result: { machines: [] } }, 6);
       await Promise.resolve();
     });
     const prompts = sock.frames().filter((f) => f.method === 'session/prompt');
@@ -195,6 +203,13 @@ describe('useWorkspaceState', () => {
     expect(pending.length).toBe(1);
     await act(async () => {
       sock.deliver({ jsonrpc: '2.0', id: pending[0].id, result: { session_id: 's9' } }, 5);
+      await Promise.resolve();
+    });
+    // newSession refetches the tree so the new node appears without a remount.
+    const treeCalls = sock.frames().slice(before).filter((f) => f.method === '_gen/tree');
+    expect(treeCalls.length).toBe(1);
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: treeCalls[0].id, result: { machines: [] } }, 6);
       await pendingNew;
     });
     expect(created).toBe('s9');

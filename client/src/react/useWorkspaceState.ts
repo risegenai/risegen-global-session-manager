@@ -97,6 +97,12 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     [rpc],
   );
 
+  const refreshTree = useCallback(() => {
+    return call('_gen/tree', { accountId }).then((t) => {
+      setTree(mapTree(t));
+    });
+  }, [call, accountId]);
+
   useEffect(() => {
     if (!connected) return;
     let live = true;
@@ -203,8 +209,11 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     const id = created?.session_id ?? '';
     if (!id) return undefined;
     setSessionId(id);
+    // The daemon's tree is the listing's source of truth — refetch so the new
+    // node appears in the navigator without a remount.
+    await refreshTree();
     return id;
-  }, [call, resolvedWorkspaceId]);
+  }, [call, resolvedWorkspaceId, refreshTree]);
 
   const send = useCallback(
     (text: string) => {

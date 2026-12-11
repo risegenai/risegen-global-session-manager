@@ -354,7 +354,7 @@ func TestMuxSessionsAppearInLiveList(t *testing.T) {
 	// session, then answers _gen/tree with a pre-existing session.
 	send(inst, `{"i":"machine-a/default","c":`+cid+`,"s":1,"f":{"jsonrpc":"2.0","id":1,"result":{"session_id":"sess-new-1"}}}`)
 	send(inst, `{"i":"machine-a/default","c":`+cid+`,"s":2,"f":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-active-1","update":{"sessionUpdate":"agent_message_chunk"}}}}`)
-	send(inst, `{"i":"machine-a/default","c":`+cid+`,"s":3,"f":{"jsonrpc":"2.0","id":7,"result":{"machines":[{"instances":[{"workspaces":[{"sessions":[{"session_id":"sess-tree-1"}]}]}]}]}}}`)
+	send(inst, `{"i":"machine-a/default","c":`+cid+`,"s":3,"f":{"jsonrpc":"2.0","id":7,"result":{"machines":[{"machine_id":"machine-a","hostname":"machine-a.local","instances":[{"workspaces":[{"workspace_id":"ws-1","name":"alpha","sessions":[{"session_id":"sess-tree-1","title":"alpha · tree1","activity":"idle"}]}]}]}]}}}`)
 
 	// A foreign instance reports its own session on a different account.
 	instB := dialMuxInstance(t, base, "machine-b/default", "acct-b")
@@ -403,6 +403,21 @@ func TestMuxSessionsAppearInLiveList(t *testing.T) {
 		if got[want] != "machine-a" {
 			t.Fatalf("mux_sessions_listed: %q machine = %q, want %q (all: %v)", want, got[want], "machine-a", got)
 		}
+	}
+	// Metadata from the tree rollup enriches the row — the list must show the
+	// session title, activity, workspace and machine name, not bare ids.
+	var treeRow *liveSessionEntry
+	for i := range entries {
+		if entries[i].SessionID == "sess-tree-1" {
+			treeRow = &entries[i]
+		}
+	}
+	if treeRow == nil {
+		t.Fatalf("mux_sessions_listed: sess-tree-1 row missing")
+	}
+	if treeRow.Title != "alpha · tree1" || treeRow.Activity != "idle" ||
+		treeRow.WorkspaceName != "alpha" || treeRow.MachineName != "machine-a.local" {
+		t.Fatalf("mux_sessions_listed: tree metadata = %+v, want title/activity/workspace/machine name", treeRow)
 	}
 	if _, leaked := got["sess-foreign"]; leaked {
 		t.Fatalf("mux_sessions_listed: foreign account session leaked: %v", got)
