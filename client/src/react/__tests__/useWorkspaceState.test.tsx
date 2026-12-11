@@ -345,7 +345,7 @@ describe('useWorkspaceState', () => {
       );
       await Promise.resolve();
     });
-    expect(state?.navigator.workspaces?.length).toBe(2);
+    expect(state?.workspaces?.length).toBe(2);
     expect(state?.busy).toBe(false);
     expect(typeof state?.openSession).toBe('function');
     const before = sock.frames().length;
