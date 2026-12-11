@@ -125,6 +125,16 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     };
   }, [connected, accountId, instanceId, call]);
 
+  // A session arriving as an option (deep link) still needs the attach:
+  // session/load binds the channel at the daemon and replays the persisted
+  // transcript. Fires once — sessions opened later go through openSession.
+  const initialLoadRef = useRef(false);
+  useEffect(() => {
+    if (!connected || initialLoadRef.current || !opts.sessionId) return;
+    initialLoadRef.current = true;
+    void call('session/load', { sessionId: opts.sessionId });
+  }, [connected, call, opts.sessionId]);
+
   const target = sessionId || resolvedWorkspaceId;
   useEffect(() => {
     if (!connected || !target) return;
