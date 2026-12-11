@@ -430,11 +430,13 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
         }
       : undefined,
     extended: {
-      mentions: { mentions },
+      // The Mentions panel renders references used by the conversation;
+      // _gen/mentions/list returns completion candidates — never the panel.
+      mentions: undefined as { mentions: Mention[] } | undefined,
       attachments: { items: attachments },
       queue: { prompts: queue },
       goals: { goals },
-      context,
+      context: context.maxTokens > 0 ? context : undefined,
       rewind: { snapshots: rewind },
       agents: { agents },
       artifacts: { artifacts },
