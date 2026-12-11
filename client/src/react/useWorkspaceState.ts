@@ -464,7 +464,7 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
           },
         };
       })(),
-      splitView: sessionId ? { viewport: 'desktop' as const, panes: [sessionId] } : undefined,
+      splitView: undefined as { viewport: 'desktop' | 'phone'; panes: string[] } | undefined,
     },
     setPaletteOpen,
   };
