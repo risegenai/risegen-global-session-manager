@@ -204,8 +204,10 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     [call, resolvedWorkspaceId, mode],
   );
 
-  const newSession = useCallback(async (): Promise<string | undefined> => {
-    const created = (await call('_gen/sessions/new', { workspaceId: resolvedWorkspaceId })) as { session_id?: string } | undefined;
+  const newSession = useCallback(async (targetWorkspaceId?: string): Promise<string | undefined> => {
+    const created = (await call('_gen/sessions/new', { workspaceId: targetWorkspaceId ?? resolvedWorkspaceId })) as
+      | { session_id?: string }
+      | undefined;
     const id = created?.session_id ?? '';
     if (!id) return undefined;
     setSessionId(id);
@@ -214,6 +216,20 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     await refreshTree();
     return id;
   }, [call, resolvedWorkspaceId, refreshTree]);
+
+  // Attaching to an existing session: the daemon binds the channel to the
+  // session on any request naming it, so session/load both binds and replays
+  // the persisted transcript (an "already open" reply still leaves the
+  // channel bound — live updates keep flowing).
+  const openSession = useCallback(
+    (id: string) => {
+      setSessionId(id);
+      setBlocks([]);
+      setPlan([]);
+      void call('session/load', { sessionId: id });
+    },
+    [call],
+  );
 
   const send = useCallback(
     (text: string) => {
@@ -338,10 +354,11 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     sessionId,
     navigator: {
       machines: tree,
-      onSelectSession: (id: string) => setSessionId(id),
+      onSelectSession: openSession,
       selectedSessionId: sessionId || undefined,
       search: { onOpen: () => setPaletteOpen(true) },
-      footer: { onNewSession: () => void newSession() },
+      workspaces,
+      footer: { onNewSession: (targetWorkspaceId?: string) => void newSession(targetWorkspaceId) },
       interrupted: {
         sessions: interrupted.map((item) => ({
           sessionId: item.sessionId,
@@ -354,6 +371,8 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
       },
     },
     newSession,
+    openSession,
+    busy,
     transcript: { blocks },
     changes: { files, diff, mode, onSelectFile: selectFile, onModeChange: setMode },
     plan: { items: plan },
