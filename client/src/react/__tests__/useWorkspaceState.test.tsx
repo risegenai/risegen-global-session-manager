@@ -376,9 +376,46 @@ describe('useWorkspaceState', () => {
     await act(async () => {
       await Promise.resolve();
     });
+    // No load yet: the effect waits for the tree to resolve the session's cwd.
+    expect(sock.frames().filter((f) => f.method === 'session/load').length).toBe(0);
+    const treeReq = sock.frames().find((f) => f.method === '_gen/tree');
+    const wsReq = sock.frames().find((f) => f.method === '_gen/workspaces/list');
+    await act(async () => {
+      sock.deliver(
+        {
+          jsonrpc: '2.0',
+          id: treeReq?.id,
+          result: {
+            machines: [
+              {
+                machine_id: 'm1',
+                instances: [
+                  {
+                    instance_id: 'i1',
+                    name: 'gen',
+                    workspaces: [{ workspace_id: 'w1', name: 'repo', path: '/repo', sessions: [{ session_id: 's-deep', title: 't', activity: 'idle' }] }],
+                    sessions: [{ session_id: 's-deep', workspace_id: 'w1', title: 't', activity: 'idle' }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        7,
+      );
+      sock.deliver(
+        {
+          jsonrpc: '2.0',
+          id: wsReq?.id,
+          result: { workspaces: [{ workspace_id: 'w1', name: 'repo', path: '/repo', role: 'primary', trusted: true }] },
+        },
+        8,
+      );
+      await Promise.resolve();
+    });
     const loads = sock.frames().filter((f) => f.method === 'session/load');
     expect(loads.length).toBe(1);
-    expect(loads[0].params).toEqual({ sessionId: 's-deep' });
+    expect(loads[0].params).toEqual({ sessionId: 's-deep', cwd: '/repo', mcpServers: [] });
     expect(state?.sessionId).toBe('s-deep');
   });
 });
