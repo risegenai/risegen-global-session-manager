@@ -286,4 +286,73 @@ describe('useWorkspaceState', () => {
     expect(state?.navigator.machines.length).toBe(1);
     expect(state?.navigator.machines[0].instances[0].sessions.length).toBe(1);
   });
+
+  it('selecting an existing session sends session/load to bind and replay (counter: 1 session/load)', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.navigator.onSelectSession?.('s7');
+      await Promise.resolve();
+    });
+    const loads = sock.frames().slice(before).filter((f) => f.method === 'session/load');
+    expect(loads.length).toBe(1);
+    expect(loads[0].params).toEqual({ sessionId: 's7' });
+    expect(state?.sessionId).toBe('s7');
+  });
+
+  it('newSession targets the workspace chosen in the picker (counter: workspaceId w2)', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    let created: string | undefined;
+    const pendingNew = state!.newSession!('w2').then((id) => {
+      created = id;
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const pending = sock.frames().slice(before).filter((f) => f.method === '_gen/sessions/new');
+    expect(pending.length).toBe(1);
+    expect(pending[0].params).toEqual({ workspaceId: 'w2' });
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: pending[0].id, result: { session_id: 's5' } }, 5);
+      await Promise.resolve();
+    });
+    const treeCalls = sock.frames().slice(before).filter((f) => f.method === '_gen/tree');
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: treeCalls[0]?.id, result: { machines: [] } }, 6);
+      await pendingNew;
+    });
+    expect(created).toBe('s5');
+  });
+
+  it('exposes workspaces, busy and openSession at the top level', async () => {
+    const sock = await mount();
+    const req = sock.frames().find((f) => f.method === '_gen/workspaces/list');
+    expect(req).toBeDefined();
+    await act(async () => {
+      sock.deliver(
+        {
+          jsonrpc: '2.0',
+          id: req?.id,
+          result: {
+            workspaces: [
+              { workspace_id: 'w1', name: 'repo-a', path: '/a', role: 'primary', trusted: true },
+              { workspace_id: 'w2', name: 'repo-b', path: '/b', role: 'secondary', trusted: true },
+            ],
+          },
+        },
+        8,
+      );
+      await Promise.resolve();
+    });
+    expect(state?.navigator.workspaces?.length).toBe(2);
+    expect(state?.busy).toBe(false);
+    expect(typeof state?.openSession).toBe('function');
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.openSession?.('s3');
+      await Promise.resolve();
+    });
+    expect(sock.frames().slice(before).some((f) => f.method === 'session/load')).toBe(true);
+  });
 });
