@@ -170,9 +170,9 @@ describe('useWorkspaceState extended assembly (surfaces-core contracts)', () => 
     expect(files?.entries).toEqual([{ path: '/repo/a.ts', name: 'a.ts', kind: 'file', sizeBytes: 12 }]);
   });
 
-  it('splitview-panes:1 — extended.splitView is { viewport: "desktop", panes: [sessionId] }', async () => {
-    const sock = await mount({ workspaceId: 'w1', sessionId: 's1' });
-    expect(state?.extended.splitView).toEqual({ viewport: 'desktop', panes: ['s1'] });
+  it('splitview-panes:0 — a single session never emits a split view (no raw-id pane)', async () => {
+    await mount({ workspaceId: 'w1', sessionId: 's1' });
+    expect(state?.extended.splitView).toBeUndefined();
   });
 
   it('session-state:1 — extended.session.state is the tree entry state, title falls back to the id prefix', async () => {
