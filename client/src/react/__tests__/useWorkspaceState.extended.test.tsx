@@ -106,12 +106,22 @@ describe('useWorkspaceState extended assembly (surfaces-core contracts)', () => 
     ]);
   });
 
-  it('mentions-shape:1 — extended.mentions is { mentions: Mention[] }', async () => {
+  it('mentions-panel:0 — completion candidates never reach the conversation mentions panel', async () => {
     const sock = await mount({ workspaceId: 'w1', sessionId: 's1' });
     await deliver(sock, '_gen/mentions/list', { mentions: [{ id: 'm1', label: 'marcus' }] });
-    const mentions = state?.extended.mentions as { mentions?: Array<{ kind: string; id: string; label: string }> } | undefined;
-    expect(Array.isArray(mentions?.mentions)).toBe(true);
-    expect(mentions?.mentions).toEqual([{ kind: 'file', id: 'm1', label: 'marcus' }]);
+    expect(state?.extended.mentions).toBeUndefined();
+  });
+
+  it('context-panel:2 — extended.context only when the daemon reports a real budget', async () => {
+    const sock = await mount({ workspaceId: 'w1', sessionId: 's1' });
+    await deliver(sock, '_gen/context', { used: 0, max: 0 });
+    expect(state?.extended.context).toBeUndefined();
+  });
+
+  it('context-panel:1 — a real budget reaches extended.context', async () => {
+    const sock = await mount({ workspaceId: 'w1', sessionId: 's1' });
+    await deliver(sock, '_gen/context', { used: 120, max: 1000 });
+    expect(state?.extended.context).toEqual({ usedTokens: 120, maxTokens: 1000 });
   });
 
   it('attachments-items:1 — extended.attachments is { items: Attachment[] }', async () => {
