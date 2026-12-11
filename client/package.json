@@ -1,6 +1,6 @@
 {
   "name": "@lakenbeach/gsm-live-client",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Canonical GSM live client: GsmMuxTransport (DaemonTransport), binary side channels, durable resume, React binding.",
   "type": "module",
   "main": "./dist/index.js",

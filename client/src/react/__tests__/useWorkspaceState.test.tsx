@@ -355,4 +355,30 @@ describe('useWorkspaceState', () => {
     });
     expect(sock.frames().slice(before).some((f) => f.method === 'session/load')).toBe(true);
   });
+
+  it('a sessionId option (deep link) attaches once on connect (counter: 1 session/load)', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const ProbeDeepLink = () => {
+      state = useWorkspaceState({ accountId: 'a1', instanceId: 'i1', sessionId: 's-deep' });
+      return null;
+    };
+    await act(async () => {
+      root?.render(
+        <GenWorkspaceProvider instanceId="i1" url="wss://gsm.test/live" Workspace={() => null}>
+          <ProbeDeepLink />
+        </GenWorkspaceProvider>,
+      );
+      await Promise.resolve();
+    });
+    const sock = FakeSocket.last;
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const loads = sock.frames().filter((f) => f.method === 'session/load');
+    expect(loads.length).toBe(1);
+    expect(loads[0].params).toEqual({ sessionId: 's-deep' });
+    expect(state?.sessionId).toBe('s-deep');
+  });
 });
