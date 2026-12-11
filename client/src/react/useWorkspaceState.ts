@@ -128,12 +128,25 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
   // A session arriving as an option (deep link) still needs the attach:
   // session/load binds the channel at the daemon and replays the persisted
   // transcript. Fires once — sessions opened later go through openSession.
+  // The engine validates cwd, so the workspace path rides along when known.
   const initialLoadRef = useRef(false);
+  const sessionCwd = useCallback(
+    (id: string): string | undefined => {
+      const instances = tree.flatMap((m) => m.instances);
+      const wsId = instances.flatMap((i) => i.sessions).find((s) => s.sessionId === id)?.workspaceId;
+      return instances.flatMap((i) => i.workspaces).find((w) => w.workspaceId === wsId)?.path;
+    },
+    [tree],
+  );
   useEffect(() => {
     if (!connected || initialLoadRef.current || !opts.sessionId) return;
+    const cwd = sessionCwd(opts.sessionId);
+    if (!cwd && tree.length === 0) return; // wait for the tree to resolve the workspace
     initialLoadRef.current = true;
-    void call('session/load', { sessionId: opts.sessionId });
-  }, [connected, call, opts.sessionId]);
+    // Without a resolved cwd the engine rejects the replay — the request
+    // still binds the channel at the daemon, so updates keep flowing.
+    void call('session/load', cwd ? { sessionId: opts.sessionId, cwd, mcpServers: [] } : { sessionId: opts.sessionId });
+  }, [connected, call, opts.sessionId, sessionCwd, tree]);
 
   const target = sessionId || resolvedWorkspaceId;
   useEffect(() => {
@@ -236,9 +249,10 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
       setSessionId(id);
       setBlocks([]);
       setPlan([]);
-      void call('session/load', { sessionId: id });
+      const cwd = sessionCwd(id);
+      void call('session/load', cwd ? { sessionId: id, cwd, mcpServers: [] } : { sessionId: id });
     },
-    [call],
+    [call, sessionCwd],
   );
 
   const send = useCallback(
