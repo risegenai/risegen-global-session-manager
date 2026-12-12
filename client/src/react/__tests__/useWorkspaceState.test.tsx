@@ -418,4 +418,81 @@ describe('useWorkspaceState', () => {
     expect(loads[0].params).toEqual({ sessionId: 's-deep', cwd: '/repo', mcpServers: [] });
     expect(state?.sessionId).toBe('s-deep');
   });
+
+  it('palette onSelect executes the command as a prompt (counter: 1 session/prompt, text /compact)', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.palette.onSelect?.('compact');
+      await Promise.resolve();
+    });
+    const created = sock.frames().slice(before).filter((f) => f.method === '_gen/sessions/new');
+    expect(created.length).toBe(1);
+    const mid = sock.frames().length;
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: created[0].id, result: { session_id: 's9' } }, 5);
+      await Promise.resolve();
+    });
+    const treeCalls = sock.frames().slice(mid).filter((f) => f.method === '_gen/tree');
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: treeCalls[0]?.id, result: { machines: [] } }, 6);
+      await Promise.resolve();
+    });
+    const prompts = sock.frames().filter((f) => f.method === 'session/prompt');
+    expect(prompts.length).toBe(1);
+    expect(prompts[0].params).toEqual({ sessionId: 's9', prompt: [{ type: 'text', text: '/compact' }] });
+    expect(state?.palette.open).toBe(false);
+    expect(state?.composer.value).toBe('');
+  });
+
+  it('newSession passes an explicit cwd to _gen/sessions/new (counter: 1 frame, cwd /repo/sub)', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    let created: string | undefined;
+    const pendingNew = state!.newSession!('w2', '/repo/sub').then((id) => {
+      created = id;
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const pending = sock.frames().slice(before).filter((f) => f.method === '_gen/sessions/new');
+    expect(pending.length).toBe(1);
+    expect(pending[0].params).toEqual({ workspaceId: 'w2', cwd: '/repo/sub' });
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: pending[0].id, result: { session_id: 's5' } }, 5);
+      await Promise.resolve();
+    });
+    const treeCalls = sock.frames().slice(before).filter((f) => f.method === '_gen/tree');
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: treeCalls[0]?.id, result: { machines: [] } }, 6);
+      await pendingNew;
+    });
+    expect(created).toBe('s5');
+  });
+
+  it('listWorkspaceDirs maps the _gen/fs/list entries (counter: 2 dirs)', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    let dirs: { name: string; path: string }[] | undefined;
+    const pending = state!.listWorkspaceDirs!('/repo').then((d) => {
+      dirs = d;
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const req = sock.frames().slice(before).find((f) => f.method === '_gen/fs/list');
+    expect(req).toBeDefined();
+    expect(req?.params).toEqual({ path: '/repo' });
+    await act(async () => {
+      sock.deliver(
+        { jsonrpc: '2.0', id: req?.id, result: { path: '/repo', entries: [{ name: 'a', path: '/repo/a' }, { name: 'b', path: '/repo/b' }] } },
+        5,
+      );
+      await pending;
+    });
+    expect(dirs).toEqual([
+      { name: 'a', path: '/repo/a' },
+      { name: 'b', path: '/repo/b' },
+    ]);
+  });
 });

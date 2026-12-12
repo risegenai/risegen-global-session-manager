@@ -1,7 +1,8 @@
 // Counters: 2 workspaces holding 1 + 2 sessions flatten to 3 sibling sessions,
-// each carrying its own workspaceId; an unknown health degrades to offline
-// (control: a known health is preserved); a credential payload carries exactly
-// 3 keys and never the device secret.
+// each carrying its own workspaceId; a machine carries its hostname and a
+// session its model; an unknown health degrades to offline (control: a known
+// health is preserved); a credential payload carries exactly 3 keys and never
+// the device secret.
 import { describe, it, expect } from 'vitest';
 import { mapTree, mapMachines, mapChanges, mapDiff, mapHealth } from '../panels.js';
 
@@ -23,7 +24,7 @@ const TREE = {
               path: '/one',
               trusted: true,
               role: 'primary',
-              sessions: [{ session_id: 's1', title: 'first', activity: 'busy' }],
+              sessions: [{ session_id: 's1', title: 'first', activity: 'busy', model: 'sonnet' }],
             },
             {
               workspace_id: 'w2',
@@ -54,6 +55,13 @@ describe('panels', () => {
     expect(inst.sessions[2].state).toBe('idle');
     expect(inst.workspaces[1].trusted).toBe(false);
     expect(inst.workspaces[1].role).toBe('primary');
+  });
+
+  it('carries the machine hostname and the session model (counter: hostname host, model sonnet)', () => {
+    const machines = mapTree(TREE);
+    expect(machines[0].hostname).toBe('host');
+    expect(machines[0].instances[0].sessions[0].model).toBe('sonnet');
+    expect(machines[0].instances[0].sessions[1].model).toBeUndefined();
   });
 
   it('an unknown instance health degrades to offline (control: listening preserved)', () => {

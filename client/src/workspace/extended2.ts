@@ -44,6 +44,7 @@ export interface WorkspaceView {
   path: string;
   trusted: boolean;
   role: 'primary' | 'secondary';
+  defaultCwd?: string;
 }
 
 function asArray(value: unknown): unknown[] {
@@ -132,12 +133,15 @@ export function mapWorkspaces(payload: unknown): WorkspaceView[] {
   const raw = (payload as { workspaces?: unknown } | undefined)?.workspaces;
   return asArray(raw).map((w) => {
     const item = (w ?? {}) as Record<string, unknown>;
-    return {
+    const view: WorkspaceView = {
       workspaceId: asString(item.workspace_id),
       name: asString(item.name),
       path: asString(item.path),
       trusted: item.trusted === true,
       role: item.role === 'secondary' ? 'secondary' : 'primary',
     };
+    const defaultCwd = asString(item.default_cwd);
+    if (defaultCwd !== '') view.defaultCwd = defaultCwd;
+    return view;
   });
 }

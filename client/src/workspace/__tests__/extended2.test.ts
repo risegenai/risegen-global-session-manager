@@ -2,10 +2,11 @@
 // undefined → 0); files:1 (one daemon file maps to 1 panel FileNode);
 // interrupted-fields (daemon session_id/title/reason/seq rename to the
 // panel's sessionId/title/state/seq); notices:0 (nil → empty shape);
+// workspaces-defaultCwd:1 (daemon default_cwd carries through as defaultCwd);
 // nil-safe:5 (mapAgents/mapArtifacts/mapFiles/mapInterrupted/mapNotices on
 // undefined never throw).
 import { describe, it, expect } from 'vitest';
-import { mapAgents, mapArtifacts, mapFiles, mapInterrupted, mapNotices } from '../extended2.js';
+import { mapAgents, mapArtifacts, mapFiles, mapInterrupted, mapNotices, mapWorkspaces } from '../extended2.js';
 
 describe('TestExtended2Mappers', () => {
   it('maps two daemon agents to panel-shaped agents (counter: agents:2)', () => {
@@ -38,6 +39,19 @@ describe('TestExtended2Mappers', () => {
   it('nil input yields the empty notices shape (counter: notices:0)', () => {
     expect(mapNotices(undefined)).toEqual([]);
     expect(mapNotices({ notices: [] })).toEqual([]);
+  });
+
+  it('carries the persisted default_cwd binding (counter: defaultCwd /repo/sub)', () => {
+    const workspaces = mapWorkspaces({
+      workspaces: [
+        { workspace_id: 'w1', name: 'repo', path: '/repo', default_cwd: '/repo/sub', trusted: true, role: 'primary' },
+        { workspace_id: 'w2', name: 'other', path: '/other', trusted: false, role: 'secondary' },
+      ],
+    });
+    expect(workspaces.length).toBe(2);
+    expect(workspaces[0]).toEqual({ workspaceId: 'w1', name: 'repo', path: '/repo', trusted: true, role: 'primary', defaultCwd: '/repo/sub' });
+    expect(workspaces[1].defaultCwd).toBeUndefined();
+    expect(mapWorkspaces(undefined).length).toBe(0);
   });
 
   it('nil-safe: undefined input never throws (counter: nil-safe:5)', () => {

@@ -227,10 +227,11 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     [call, resolvedWorkspaceId, mode],
   );
 
-  const newSession = useCallback(async (targetWorkspaceId?: string): Promise<string | undefined> => {
-    const created = (await call('_gen/sessions/new', { workspaceId: targetWorkspaceId ?? resolvedWorkspaceId })) as
-      | { session_id?: string }
-      | undefined;
+  const newSession = useCallback(async (targetWorkspaceId?: string, cwd?: string): Promise<string | undefined> => {
+    const created = (await call('_gen/sessions/new', {
+      workspaceId: targetWorkspaceId ?? resolvedWorkspaceId,
+      ...(cwd ? { cwd } : {}),
+    })) as { session_id?: string } | undefined;
     const id = created?.session_id ?? '';
     if (!id) return undefined;
     setSessionId(id);
@@ -341,6 +342,14 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     [call],
   );
 
+  const listWorkspaceDirs = useCallback(
+    async (absPath: string): Promise<{ name: string; path: string }[]> => {
+      const reply = (await call('_gen/fs/list', { path: absPath })) as { entries?: { name: string; path: string }[] } | undefined;
+      return Array.isArray(reply?.entries) ? reply.entries : [];
+    },
+    [call],
+  );
+
   const refreshWorkspaces = useCallback(() => {
     void call('_gen/workspaces/list', { instanceId }).then((r) => setWorkspaces(mapWorkspaces(r)));
   }, [call, instanceId]);
@@ -395,6 +404,7 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     },
     newSession,
     openSession,
+    listWorkspaceDirs,
     busy,
     workspaces,
     transcript: { blocks },
@@ -408,12 +418,12 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
       onQuery: setQuery,
       onSelect: (id: string) => {
         setPaletteOpen(false);
-        setDraft(`/${id} `);
+        send(`/${id}`);
       },
     },
     instance: {
       instanceId,
-      name: opts.instanceName ?? instanceId,
+      name: opts.instanceName ?? instanceId.split('/').pop() ?? instanceId,
       health: connected ? health : 'offline',
       capacity,
       onRestart: () => void call('_gen/instance/restart', { instanceId }),
@@ -443,8 +453,22 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
       files: { entries: fileNodes },
       session: (() => {
         if (!sessionId) return undefined;
-        const entry = tree.flatMap((m) => m.instances).flatMap((i) => i.sessions).find((s) => s.sessionId === sessionId);
-        return entry ? { sessionId, title: entry.title || sessionId.slice(0, 8), state: entry.state } : undefined;
+        const instances = tree.flatMap((m) => m.instances);
+        const entry = instances.flatMap((i) => i.sessions).find((s) => s.sessionId === sessionId);
+        if (!entry) return undefined;
+        // An untitled session labels as "<workspace> · <id last8>" — never
+        // bare hex. The name comes from the registered workspaces first, the
+        // tree's own workspace nodes second.
+        const ws =
+          workspaces.find((w) => w.workspaceId === entry.workspaceId) ??
+          instances.flatMap((i) => i.workspaces).find((w) => w.workspaceId === entry.workspaceId);
+        const wsName = ws?.name || ws?.path.split('/').filter(Boolean).pop() || '';
+        return {
+          sessionId,
+          title: entry.title || (wsName ? `${wsName} · ${sessionId.slice(-8)}` : sessionId.slice(-8)),
+          state: entry.state,
+          model: entry.model,
+        };
       })(),
       interrupted: { sessions: interrupted.map((item) => ({ ...item, workspaceId: resolvedWorkspaceId ?? '' })), onResume, onDismiss },
       notices: { notices },
