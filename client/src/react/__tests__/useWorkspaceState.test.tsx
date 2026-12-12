@@ -356,6 +356,28 @@ describe('useWorkspaceState', () => {
     expect(sock.frames().slice(before).some((f) => f.method === 'session/load')).toBe(true);
   });
 
+  it('openSession refetches the tree after load so daemon-recorded fields (model) land (counter: 1 session/load then 1 _gen/tree)', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.openSession?.('s3');
+      await Promise.resolve();
+    });
+    const load = sock.frames().slice(before).find((f) => f.method === 'session/load');
+    expect(load).toBeDefined();
+    const mid = sock.frames().length;
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: load?.id, result: {} }, 9);
+      await Promise.resolve();
+    });
+    const treeCalls = sock.frames().slice(mid).filter((f) => f.method === '_gen/tree');
+    expect(treeCalls.length).toBe(1);
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: treeCalls[0].id, result: { machines: [] } }, 10);
+      await Promise.resolve();
+    });
+  });
+
   it('a sessionId option (deep link) attaches once on connect (counter: 1 session/load)', async () => {
     container = document.createElement('div');
     document.body.appendChild(container);

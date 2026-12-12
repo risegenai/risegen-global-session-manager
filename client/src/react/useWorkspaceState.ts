@@ -251,9 +251,11 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
       setBlocks([]);
       setPlan([]);
       const cwd = sessionCwd(id);
-      void call('session/load', cwd ? { sessionId: id, cwd, mcpServers: [] } : { sessionId: id });
+      void call('session/load', cwd ? { sessionId: id, cwd, mcpServers: [] } : { sessionId: id }).then(() =>
+        refreshTree(),
+      );
     },
-    [call, sessionCwd],
+    [call, sessionCwd, refreshTree],
   );
 
   const send = useCallback(
