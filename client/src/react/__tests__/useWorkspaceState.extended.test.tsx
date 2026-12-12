@@ -207,6 +207,31 @@ describe('useWorkspaceState extended assembly (surfaces-core contracts)', () => 
     expect(state?.extended.session).toEqual({ sessionId: 's1', title: 'my session', state: 'running' });
   });
 
+  it('session-fallback:1 — an untitled session labels "<workspace> · <last8>" and carries the model', async () => {
+    const sock = await mount({ workspaceId: 'w1', sessionId: 's1abcdefgh' });
+    await deliver(sock, '_gen/tree', {
+      machines: [
+        {
+          machine_id: 'm1',
+          instances: [
+            {
+              instance_id: 'i1',
+              name: 'gen',
+              health: 'listening',
+              workspaces: [
+                { workspace_id: 'w1', name: 'repo', path: '/repo', sessions: [{ session_id: 's1abcdefgh', title: '', activity: 'idle', model: 'sonnet' }] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    await deliver(sock, '_gen/workspaces/list', {
+      workspaces: [{ workspace_id: 'w1', name: 'repo', path: '/repo', role: 'primary', trusted: true }],
+    });
+    expect(state?.extended.session).toEqual({ sessionId: 's1abcdefgh', title: 'repo · abcdefgh', state: 'idle', model: 'sonnet' });
+  });
+
   it('session-withheld:1 — no matching tree entry means extended.session is undefined', async () => {
     const sock = await mount({ workspaceId: 'w1', sessionId: 's1' });
     await deliver(sock, '_gen/tree', {

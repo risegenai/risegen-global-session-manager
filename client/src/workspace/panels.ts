@@ -9,6 +9,7 @@ export interface TreeSession {
   workspaceId: string;
   title: string;
   state: string;
+  model?: string;
 }
 export interface TreeWorkspace {
   workspaceId: string;
@@ -26,6 +27,7 @@ export interface TreeInstance {
 }
 export interface TreeMachine {
   machineId: string;
+  hostname?: string;
   instances: TreeInstance[];
 }
 export interface ChangeFile {
@@ -67,33 +69,41 @@ const INSTANCE_HEALTH = new Set(["listening", "healthy", "degraded", "offline"])
  * a sibling list carrying workspaceId, so the roll-up is flattened here once.
  */
 export function mapTree(result: unknown): TreeMachine[] {
-  return rows((result as Row)?.machines).map((m) => ({
-    machineId: str(m.machine_id),
-    instances: rows(m.instances).map((i) => {
-      const workspaces = rows(i.workspaces);
-      const health = str(i.health, "offline");
-      return {
-        name: str(i.name),
-        instanceId: str(i.instance_id),
-        health: (TREE_HEALTH.has(health) ? health : "offline") as TreeInstance["health"],
-        workspaces: workspaces.map((w) => ({
-          workspaceId: str(w.workspace_id),
-          path: str(w.path),
-          name: str(w.name),
-          trusted: w.trusted === true,
-          role: str(w.role, "primary"),
-        })),
-        sessions: workspaces.flatMap((w) =>
-          rows(w.sessions).map((s) => ({
-            sessionId: str(s.session_id),
+  return rows((result as Row)?.machines).map((m) => {
+    const machine: TreeMachine = {
+      machineId: str(m.machine_id),
+      instances: rows(m.instances).map((i) => {
+        const workspaces = rows(i.workspaces);
+        const health = str(i.health, "offline");
+        return {
+          name: str(i.name),
+          instanceId: str(i.instance_id),
+          health: (TREE_HEALTH.has(health) ? health : "offline") as TreeInstance["health"],
+          workspaces: workspaces.map((w) => ({
             workspaceId: str(w.workspace_id),
-            title: str(s.title),
-            state: str(s.activity, "idle"),
+            path: str(w.path),
+            name: str(w.name),
+            trusted: w.trusted === true,
+            role: str(w.role, "primary"),
           })),
-        ),
-      };
-    }),
-  }));
+          sessions: workspaces.flatMap((w) =>
+            rows(w.sessions).map((s) => {
+              const session: TreeSession = {
+                sessionId: str(s.session_id),
+                workspaceId: str(w.workspace_id),
+                title: str(s.title),
+                state: str(s.activity, "idle"),
+              };
+              if (typeof s.model === "string" && s.model !== "") session.model = s.model;
+              return session;
+            }),
+          ),
+        };
+      }),
+    };
+    if (typeof m.hostname === "string" && m.hostname !== "") machine.hostname = m.hostname;
+    return machine;
+  });
 }
 
 export function mapMachines(result: unknown): MachineView[] {
