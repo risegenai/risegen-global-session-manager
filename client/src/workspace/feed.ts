@@ -88,6 +88,25 @@ export function appendUpdate(blocks: TranscriptBlock[], message: AcpMessage): Tr
 
   const eventKind = EVENT_KINDS[tag];
   if (!eventKind) return blocks;
+
+  // A tool_call_update carries the SAME toolCallId as the tool_call that
+  // opened it: merge it into that block in place (update wins on shared
+  // keys like status/content/title/locations) instead of appending a
+  // separate tool_result entry.
+  if (tag === "tool_call_update") {
+    const toolCallId = update.toolCallId;
+    const idx = blocks.findIndex((b) => {
+      if (b.kind !== "tool_call") return false;
+      const d = b.data as Record<string, unknown> | undefined;
+      return d != null && toolCallId !== undefined && d.toolCallId === toolCallId;
+    });
+    if (idx !== -1) {
+      const block = blocks[idx];
+      const merged = { ...(block.data as Record<string, unknown>), ...update };
+      return [...blocks.slice(0, idx), { ...block, data: merged }, ...blocks.slice(idx + 1)];
+    }
+  }
+
   return [...blocks, { id: `b_${blocks.length}`, kind: eventKind, data: update }];
 }
 
