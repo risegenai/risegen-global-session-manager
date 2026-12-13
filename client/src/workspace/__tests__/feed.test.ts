@@ -39,6 +39,34 @@ describe('feed', () => {
     expect(blocks[1].kind).toBe('tool_call');
   });
 
+  it('a tool_call_update MERGES into its tool_call block (counter: 1 block, status completed)', () => {
+    let blocks = appendUpdate(
+      [],
+      update('tool_call', { toolCallId: 't1', status: 'in_progress', title: 'Read file' }),
+    );
+    blocks = appendUpdate(
+      blocks,
+      update('tool_call_update', {
+        toolCallId: 't1',
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'out' } }],
+      }),
+    );
+    expect(blocks.length).toBe(1);
+    expect(blocks[0].kind).toBe('tool_call');
+    const data = blocks[0].data as Record<string, unknown>;
+    expect(data.status).toBe('completed');
+    expect(data.title).toBe('Read file');
+    expect(data.toolCallId).toBe('t1');
+  });
+
+  it('a tool_call_update with no matching call appends tool_result (counter: 2 blocks)', () => {
+    let blocks = appendUpdate([], update('tool_call', { toolCallId: 't1' }));
+    blocks = appendUpdate(blocks, update('tool_call_update', { toolCallId: 't2', status: 'completed' }));
+    expect(blocks.length).toBe(2);
+    expect(blocks[1].kind).toBe('tool_result');
+  });
+
   it('a plan update REPLACES the list (counter: 2 items -> 1)', () => {
     const before: PlanItem[] = [
       { id: 'p_0', text: 'old one', status: 'pending' },
