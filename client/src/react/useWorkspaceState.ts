@@ -384,6 +384,18 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     [call, refreshWorkspaces],
   );
 
+  // Editable workspace default folder: the daemon records `cwd` as the
+  // workspace's default and both feeds that carry the path are refetched so
+  // the change lands without a remount.
+  const setWorkspaceDefault = useCallback(
+    async (targetWorkspaceId: string, cwd: string): Promise<void> => {
+      await call('_gen/workspaces/set-default', { instanceId, workspaceId: targetWorkspaceId, cwd });
+      refreshWorkspaces();
+      await refreshTree();
+    },
+    [call, instanceId, refreshWorkspaces, refreshTree],
+  );
+
   return {
     connected,
     sessionId,
@@ -407,6 +419,7 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     newSession,
     openSession,
     listWorkspaceDirs,
+    setWorkspaceDefault,
     busy,
     workspaces,
     transcript: { blocks },

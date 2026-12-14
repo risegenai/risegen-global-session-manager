@@ -517,4 +517,35 @@ describe('useWorkspaceState', () => {
       { name: 'b', path: '/repo/b' },
     ]);
   });
+
+  it('setWorkspaceDefault sends _gen/workspaces/set-default then refetches the tree and the workspaces list (counter: 1 set-default, params {instanceId, workspaceId, cwd})', async () => {
+    const sock = await mount();
+    const before = sock.frames().length;
+    let done = false;
+    const pending = state!.setWorkspaceDefault!('w2', '/repo/sub').then(() => {
+      done = true;
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const req = sock.frames().slice(before).find((f) => f.method === '_gen/workspaces/set-default');
+    expect(req).toBeDefined();
+    expect(req?.params).toEqual({ instanceId: 'i1', workspaceId: 'w2', cwd: '/repo/sub' });
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: req?.id, result: {} }, 5);
+      await Promise.resolve();
+    });
+    // The workspace's path lives in both feeds — the hook refetches each so
+    // the new default lands without a remount.
+    const treeCalls = sock.frames().slice(before).filter((f) => f.method === '_gen/tree');
+    const wsCalls = sock.frames().slice(before).filter((f) => f.method === '_gen/workspaces/list');
+    expect(treeCalls.length).toBe(1);
+    expect(wsCalls.length).toBe(1);
+    await act(async () => {
+      sock.deliver({ jsonrpc: '2.0', id: treeCalls[0]?.id, result: { machines: [] } }, 6);
+      sock.deliver({ jsonrpc: '2.0', id: wsCalls[0]?.id, result: { workspaces: [] } }, 7);
+      await pending;
+    });
+    expect(done).toBe(true);
+  });
 });
