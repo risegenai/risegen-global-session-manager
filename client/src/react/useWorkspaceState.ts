@@ -10,7 +10,7 @@ import { appendUpdate, commandsFrom, planFrom, type PaletteCommand, type PlanIte
 import { mapChanges, mapDiff, mapHealth, mapMachines, mapTree, type ChangeFile, type DiffView, type InstanceCapacity, type InstanceHealth, type MachineView, type TreeMachine } from '../workspace/panels.js';
 import { mapAttachments, mapContext, mapGoals, mapMentions, mapQueue, mapRewind, type Attachment, type ContextUsage, type Goal, type Mention, type Snapshot } from '../workspace/extended.js';
 import { mapAgents, mapArtifacts, mapFiles, mapInterrupted, mapNotices, mapWorkspaces, type Agent, type Artifact, type FileNode, type InterruptedSession, type Notice, type WorkspaceView } from '../workspace/extended2.js';
-import { decisionReply, permissionFrom, resolveDecision, type DecisionAction, type PendingPermission } from '../workspace/permission.js';
+import { decisionReply, permissionFrom, resolveDecisionByOption, type PendingPermission } from '../workspace/permission.js';
 import { Rpc } from '../workspace/rpc.js';
 import { useGenWorkspace } from './GenWorkspaceProvider.js';
 
@@ -285,9 +285,12 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
     if (sessionRef.current) void call('session/cancel', { sessionId: sessionRef.current });
   }, [call]);
 
-  const decide = useCallback(
-    (action: DecisionAction) => {
-      const next = resolveDecision(permissionRef.current, action);
+  // Option-driven resolution (layout.md §8): the card's onSelect echoes the
+  // chosen optionId and the wire reply selects exactly it — never reduced to
+  // a boolean allow/deny.
+  const decideByOption = useCallback(
+    (optionId: string) => {
+      const next = resolveDecisionByOption(permissionRef.current, optionId);
       if (!next || next === permissionRef.current) return;
       permissionRef.current = next;
       setPermission(next);
@@ -449,9 +452,8 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
           permissionId: permission.permissionId,
           state: permission.state,
           title: permission.title,
-          onAllow: () => decide('allow'),
-          onDeny: () => decide('deny'),
-          onCancel: () => decide('cancel'),
+          options: permission.options.map((o) => ({ id: o.optionId, kind: o.kind, label: o.name })),
+          onSelect: (optionId: string) => decideByOption(optionId),
         }
       : undefined,
     extended: {

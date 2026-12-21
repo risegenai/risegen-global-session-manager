@@ -140,9 +140,14 @@ describe('useWorkspaceState', () => {
       sock.deliver(PERMISSION, 1);
     });
     expect(state?.decision?.state).toBe('pending');
+    // the agent's full option set arrives unreduced, in the agent's order
+    expect(state?.decision?.options).toEqual([
+      { id: 'yes', kind: 'allow_once', label: 'Allow' },
+      { id: 'no', kind: 'reject_once', label: 'Deny' },
+    ]);
     const before = sock.frames().length;
     await act(async () => {
-      state?.decision?.onAllow?.();
+      state?.decision?.onSelect?.('yes');
     });
     const replies = sock.frames().slice(before).filter((f) => f.id === 42);
     expect(replies.length).toBe(1);
@@ -150,10 +155,25 @@ describe('useWorkspaceState', () => {
     expect(state?.decision?.state).toBe('allowed');
     const mid = sock.frames().length;
     await act(async () => {
-      state?.decision?.onDeny?.();
+      state?.decision?.onSelect?.('no');
     });
     expect(sock.frames().slice(mid).filter((f) => f.id === 42).length).toBe(0);
     expect(state?.decision?.state).toBe('allowed');
+  });
+
+  it('a reject selection resolves denied and selects exactly that optionId', async () => {
+    const sock = await mount();
+    await act(async () => {
+      sock.deliver(PERMISSION, 1);
+    });
+    const before = sock.frames().length;
+    await act(async () => {
+      state?.decision?.onSelect?.('no');
+    });
+    const replies = sock.frames().slice(before).filter((f) => f.id === 42);
+    expect(replies.length).toBe(1);
+    expect(replies[0].result).toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
+    expect(state?.decision?.state).toBe('denied');
   });
 
   it('sends the typed draft as one prompt frame (counter: 1 session/prompt)', async () => {
