@@ -104,3 +104,26 @@ describe('feed', () => {
     expect(commandsFrom(before, chunk('x'))).toBe(before);
   });
 });
+
+
+describe("arrival stamps (layout.md §4.1 meta time)", () => {
+  it("stamps `at` when a chunk block opens and never moves it as text streams", () => {
+    const before = Date.now();
+    let blocks = appendUpdate([], update("user_message_chunk", { content: "refactor" }));
+    const opened = blocks[0].at;
+    expect(opened).toBeGreaterThanOrEqual(before);
+    blocks = appendUpdate(blocks, update("user_message_chunk", { content: " the relay" }));
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].at).toBe(opened);
+    expect(blocks[0].text).toBe("refactor the relay");
+  });
+
+  it("stamps event blocks and keeps the stamp when a tool_call_update merges", () => {
+    let blocks = appendUpdate([], update("tool_call", { toolCallId: "t1", title: "Read" }));
+    const opened = blocks[0].at;
+    expect(typeof opened).toBe("number");
+    blocks = appendUpdate(blocks, update("tool_call_update", { toolCallId: "t1", status: "completed" }));
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].at).toBe(opened);
+  });
+});

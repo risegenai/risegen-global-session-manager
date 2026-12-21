@@ -25,6 +25,10 @@ export interface TranscriptBlock {
   kind: BlockKind;
   text?: string;
   data?: unknown;
+  /** Epoch milliseconds the entry belongs to — the arrival stamp, since the
+      wire carries no timestamp (layout.md §4.1 meta time). Set once when the
+      block opens; a merge (tool_call_update, streaming chunks) never moves it. */
+  at?: number;
 }
 
 export interface PlanItem {
@@ -83,7 +87,7 @@ export function appendUpdate(blocks: TranscriptBlock[], message: AcpMessage): Tr
     if (last && last.kind === chunkKind) {
       return [...blocks.slice(0, -1), { ...last, text: (last.text ?? "") + text }];
     }
-    return [...blocks, { id: `b_${blocks.length}`, kind: chunkKind, text }];
+    return [...blocks, { id: `b_${blocks.length}`, kind: chunkKind, text, at: Date.now() }];
   }
 
   const eventKind = EVENT_KINDS[tag];
@@ -107,7 +111,7 @@ export function appendUpdate(blocks: TranscriptBlock[], message: AcpMessage): Tr
     }
   }
 
-  return [...blocks, { id: `b_${blocks.length}`, kind: eventKind, data: update }];
+  return [...blocks, { id: `b_${blocks.length}`, kind: eventKind, data: update, at: Date.now() }];
 }
 
 const PLAN_STATUS: Record<string, PlanItem["status"]> = {
