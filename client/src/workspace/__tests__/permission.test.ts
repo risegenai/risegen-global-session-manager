@@ -124,5 +124,54 @@ describe('resolveDecisionByOption (layout.md §8)', () => {
     expect(resolveDecisionByOption(permissionFrom(multi), 'a2')?.state).toBe('allowed');
     expect(resolveDecisionByOption(permissionFrom(multi), 'r2')?.state).toBe('denied');
   });
-});
 
+  it('extracts the tool kind for the card head badge', () => {
+    const msg: AcpMessage = {
+      jsonrpc: '2.0',
+      id: 21,
+      method: 'session/request_permission',
+      params: {
+        toolCall: { title: 'Edit client.go', kind: 'edit' },
+        options: [{ optionId: 'y', name: 'Allow once', kind: 'allow_once' }],
+      },
+    };
+    expect(permissionFrom(msg)?.kind).toBe('edit');
+  });
+
+  it('renders edit rawInput as unified-style detail lines, never JSON', () => {
+    const msg: AcpMessage = {
+      jsonrpc: '2.0',
+      id: 22,
+      method: 'session/request_permission',
+      params: {
+        toolCall: {
+          title: 'Edit client.go',
+          kind: 'edit',
+          rawInput: { old_string: 'conn, _, err := websocket.Dial(ctx, u, nil)', new_string: 'opts := &websocket.DialOptions{}\nconn, _, err := websocket.Dial(ctx, u, opts)' },
+        },
+        options: [{ optionId: 'y', name: 'Allow once', kind: 'allow_once' }],
+      },
+    };
+    const detail = permissionFrom(msg)?.detail ?? '';
+    expect(detail).toContain('-conn, _, err := websocket.Dial(ctx, u, nil)');
+    expect(detail).toContain('+opts := &websocket.DialOptions{}');
+    expect(detail).not.toMatch(/^\{/); // never a JSON dump
+  });
+
+  it('execute rawInput surfaces the command as the detail', () => {
+    const msg: AcpMessage = {
+      jsonrpc: '2.0',
+      id: 23,
+      method: 'session/request_permission',
+      params: {
+        toolCall: { title: 'Shell', kind: 'execute', rawInput: { command: 'go test ./internal/relay/' } },
+        options: [{ optionId: 'y', name: 'Allow once', kind: 'allow_once' }],
+      },
+    };
+    expect(permissionFrom(msg)?.detail).toBe('go test ./internal/relay/');
+  });
+
+  it('no rawInput means no detail (never a JSON dump)', () => {
+    expect(permissionFrom(REQUEST)?.detail).toBeUndefined();
+  });
+});

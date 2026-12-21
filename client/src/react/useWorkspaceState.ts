@@ -452,6 +452,8 @@ export function useWorkspaceState(opts: UseWorkspaceStateOptions) {
           permissionId: permission.permissionId,
           state: permission.state,
           title: permission.title,
+          kind: permission.kind,
+          detail: permission.detail,
           options: permission.options.map((o) => ({ id: o.optionId, kind: o.kind, label: o.name })),
           onSelect: (optionId: string) => decideByOption(optionId),
         }
