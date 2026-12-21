@@ -21,6 +21,12 @@ export interface PendingPermission {
   requestId: unknown;
   permissionId: string;
   title?: string;
+  /** ACP tool kind ("edit", "execute", …) — the card head's kind badge. */
+  kind?: string;
+  /** Detail preview for the card body (layout.md §8 — the proposed change is
+      visible next to the options): a unified-style -/+ rendering of edit
+      inputs, the command for execute, never raw JSON. */
+  detail?: string;
   allowOptionId?: string;
   denyOptionId?: string;
   /** The agent's full option set, in the agent's order — never reduced. */
@@ -50,15 +56,48 @@ export function permissionFrom(message: AcpMessage): PendingPermission | undefin
   }
   const toolCall = (params.toolCall ?? {}) as Record<string, unknown>;
   const title = typeof toolCall.title === "string" ? toolCall.title : undefined;
+  const kind = typeof toolCall.kind === "string" && toolCall.kind.length > 0 ? toolCall.kind : undefined;
+  const detail = detailOf(toolCall);
   return {
     requestId: message.id,
     permissionId: String(message.id),
     title,
+    kind,
+    detail,
     allowOptionId,
     denyOptionId,
     options: parsed,
     state: "pending",
   };
+}
+
+/**
+ * The card's detail preview from the tool call's raw input. Edit-shaped inputs
+ * (`old_string`/`new_string`, `oldText`/`newText`) render as unified-style
+ * `-`/`+` lines; execute-shaped inputs render the command; anything else is
+ * omitted — never a JSON dump.
+ */
+export function detailOf(toolCall: Record<string, unknown>): string | undefined {
+  const raw = toolCall.rawInput;
+  if (raw === null || typeof raw !== "object") return undefined;
+  const input = raw as Record<string, unknown>;
+  const oldText =
+    typeof input.old_string === "string" ? input.old_string
+    : typeof input.oldText === "string" ? input.oldText
+    : undefined;
+  const newText =
+    typeof input.new_string === "string" ? input.new_string
+    : typeof input.newText === "string" ? input.newText
+    : undefined;
+  if (oldText !== undefined || newText !== undefined) {
+    const lines: string[] = [];
+    if (oldText) for (const line of oldText.split("\n")) lines.push(`-${line}`);
+    if (newText) for (const line of newText.split("\n")) lines.push(`+${line}`);
+    return lines.join("\n");
+  }
+  const command = typeof input.command === "string" ? input.command : undefined;
+  if (command) return command;
+  return undefined;
 }
 
 /** A resolved decision is terminal; only a pending one transitions. */
