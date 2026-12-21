@@ -10,12 +10,23 @@ import type { AcpMessage } from "../GsmMuxTransport.js";
 export type DecisionState = "pending" | "allowed" | "denied" | "cancelled";
 export type DecisionAction = "allow" | "deny" | "cancel";
 
+/** One option the agent offered on the wire (`optionId`/`name`/`kind`). */
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
 export interface PendingPermission {
   requestId: unknown;
   permissionId: string;
   title?: string;
   allowOptionId?: string;
   denyOptionId?: string;
+  /** The agent's full option set, in the agent's order — never reduced. */
+  options: PermissionOption[];
+  /** Set when resolution is option-driven (the selected optionId). */
+  selectedOptionId?: string;
   state: DecisionState;
 }
 
@@ -26,11 +37,14 @@ export function permissionFrom(message: AcpMessage): PendingPermission | undefin
   const options = Array.isArray(params.options) ? params.options : [];
   let allowOptionId: string | undefined;
   let denyOptionId: string | undefined;
+  const parsed: PermissionOption[] = [];
   for (const o of options) {
     const opt = (o ?? {}) as Record<string, unknown>;
     const kind = typeof opt.kind === "string" ? opt.kind : "";
     const id = typeof opt.optionId === "string" ? opt.optionId : undefined;
     if (!id) continue;
+    const name = typeof opt.name === "string" && opt.name.length > 0 ? opt.name : id;
+    parsed.push({ optionId: id, name, kind });
     if (kind.startsWith("allow") && !allowOptionId) allowOptionId = id;
     if (kind.startsWith("reject") && !denyOptionId) denyOptionId = id;
   }
@@ -42,6 +56,7 @@ export function permissionFrom(message: AcpMessage): PendingPermission | undefin
     title,
     allowOptionId,
     denyOptionId,
+    options: parsed,
     state: "pending",
   };
 }
@@ -57,10 +72,28 @@ export function resolveDecision(
   return { ...current, state };
 }
 
+/**
+ * Option-driven resolution (layout.md §8 — the agent's options in the agent's
+ * order): selecting an option resolves allowed for `allow_*` kinds, denied
+ * otherwise, and the wire reply selects exactly that optionId. Terminal the
+ * same way — only a pending decision transitions.
+ */
+export function resolveDecisionByOption(
+  current: PendingPermission | undefined,
+  optionId: string,
+): PendingPermission | undefined {
+  if (!current || current.state !== "pending") return current;
+  const option = current.options.find((o) => o.optionId === optionId);
+  if (!option) return current;
+  const state: DecisionState = option.kind.startsWith("allow") ? "allowed" : "denied";
+  return { ...current, state, selectedOptionId: optionId };
+}
+
 /** The wire reply for a resolved decision, or undefined while still pending. */
 export function decisionReply(p: PendingPermission | undefined): AcpMessage | undefined {
   if (!p || p.state === "pending") return undefined;
-  const optionId = p.state === "allowed" ? p.allowOptionId : p.denyOptionId;
+  const optionId =
+    p.selectedOptionId ?? (p.state === "allowed" ? p.allowOptionId : p.denyOptionId);
   const outcome =
     p.state === "cancelled" || !optionId
       ? { outcome: "cancelled" }

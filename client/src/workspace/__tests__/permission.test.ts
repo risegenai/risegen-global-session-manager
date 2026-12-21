@@ -4,7 +4,7 @@
 // outcomes; a cancel always emits outcome "cancelled", never "selected".
 import { describe, it, expect } from 'vitest';
 import type { AcpMessage } from '../../GsmMuxTransport.js';
-import { permissionFrom, resolveDecision, decisionReply } from '../permission.js';
+import { permissionFrom, resolveDecision, resolveDecisionByOption, decisionReply } from '../permission.js';
 
 const REQUEST: AcpMessage = {
   jsonrpc: '2.0',
@@ -71,3 +71,58 @@ describe('permission', () => {
     expect(reply?.result).toEqual({ outcome: { outcome: 'cancelled' } });
   });
 });
+
+describe('resolveDecisionByOption (layout.md §8)', () => {
+  it('carries the full option set unreduced from the wire (counter: 2 options, order kept)', () => {
+    const p = permissionFrom(REQUEST);
+    expect(p?.options).toEqual([
+      { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+    ]);
+  });
+
+  it('selecting an allow kind resolves allowed and selects exactly that optionId', () => {
+    const reply = decisionReply(resolveDecisionByOption(permissionFrom(REQUEST), 'yes'));
+    expect(reply?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'yes' } });
+  });
+
+  it('selecting a reject kind resolves denied and still selects the optionId', () => {
+    const resolved = resolveDecisionByOption(permissionFrom(REQUEST), 'no');
+    expect(resolved?.state).toBe('denied');
+    const reply = decisionReply(resolved);
+    expect(reply?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
+  });
+
+  it('an unknown optionId never resolves (counter: still pending, no reply)', () => {
+    const resolved = resolveDecisionByOption(permissionFrom(REQUEST), 'not-an-option');
+    expect(resolved?.state).toBe('pending');
+    expect(decisionReply(resolved)).toBeUndefined();
+  });
+
+  it('terminal: a second selection after resolution does not transition', () => {
+    const once = resolveDecisionByOption(permissionFrom(REQUEST), 'yes');
+    const twice = resolveDecisionByOption(once, 'no');
+    expect(twice?.state).toBe('allowed');
+    expect(twice?.selectedOptionId).toBe('yes');
+  });
+
+  it('allow_always and reject_always kinds map by prefix (allowed/denied)', () => {
+    const multi: AcpMessage = {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'session/request_permission',
+      params: {
+        toolCall: { title: 'Shell' },
+        options: [
+          { optionId: 'a1', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'a2', name: 'Always allow', kind: 'allow_always' },
+          { optionId: 'r1', name: 'Reject', kind: 'reject_once' },
+          { optionId: 'r2', name: 'Always reject', kind: 'reject_always' },
+        ],
+      },
+    };
+    expect(resolveDecisionByOption(permissionFrom(multi), 'a2')?.state).toBe('allowed');
+    expect(resolveDecisionByOption(permissionFrom(multi), 'r2')?.state).toBe('denied');
+  });
+});
+

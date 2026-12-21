@@ -13,7 +13,7 @@ export { appendUpdate, planFrom, commandsFrom, updateOf } from './workspace/feed
 export type { BlockKind, TranscriptBlock, PlanItem, PaletteCommand } from './workspace/feed.js';
 export { mapTree, mapMachines, mapChanges, mapDiff, mapHealth } from './workspace/panels.js';
 export type { TreeMachine, TreeInstance, TreeWorkspace, TreeSession, ChangeFile, DiffView, MachineView, InstanceHealth, InstanceCapacity } from './workspace/panels.js';
-export { permissionFrom, resolveDecision, decisionReply } from './workspace/permission.js';
-export type { PendingPermission, DecisionState, DecisionAction } from './workspace/permission.js';
+export { permissionFrom, resolveDecision, resolveDecisionByOption, decisionReply } from './workspace/permission.js';
+export type { PendingPermission, PermissionOption, DecisionState, DecisionAction } from './workspace/permission.js';
 export { Rpc } from './workspace/rpc.js';
 export type { RpcTransport } from './workspace/rpc.js';
